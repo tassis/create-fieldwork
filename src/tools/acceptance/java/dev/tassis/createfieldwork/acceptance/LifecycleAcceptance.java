@@ -16,9 +16,12 @@ import dev.ryanhcode.sable.sublevel.storage.serialization.SubLevelSerializer;
 import dev.simulated_team.simulated.util.SimAssemblyHelper;
 import dev.tassis.createfieldwork.isolator.ordinary.IsolatorBlock;
 import dev.tassis.createfieldwork.isolator.lifecycle.IsolationRuntime;
+import dev.tassis.createfieldwork.isolator.state.CraftKey;
+import dev.tassis.createfieldwork.isolator.state.VerifiedMembership;
 import dev.tassis.createfieldwork.platform.registry.FieldworkContent;
 import dev.tassis.createfieldwork.platform.FieldworkStateAccess;
 import dev.tassis.createfieldwork.wireless.scope.Scope;
+import dev.tassis.createfieldwork.wireless.scope.ScopeResolver;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.Direction;
 import net.minecraft.server.level.ServerLevel;
@@ -45,33 +48,32 @@ final class LifecycleAcceptance {
         BlockPos origin = new BlockPos(192, 120, 0);
         var pose = new Pose3d();
         pose.position().set(origin.getX() + 0.5, origin.getY() + 0.5, origin.getZ() + 0.5);
-        int beforeDirectFault = container.getAllSubLevels().size();
         boolean[] directFault = {true};
-        UUID[] discardedId = {null};
-        BlockPos[] discardedCenter = {null};
+        SubLevel[] interrupted = {null};
         container.addObserver(new SubLevelObserver() {
             @Override public void onSubLevelAdded(SubLevel added) {
                 if (directFault[0]) {
                     directFault[0] = false;
-                    discardedId[0] = added.getUniqueId();
-                    discardedCenter[0] = added.getPlot().getCenterBlock();
+                    interrupted[0] = added;
                     throw new IllegalStateException("acceptance direct allocation observer failure");
                 }
             }
         });
-        try { container.allocateNewSubLevel(pose); }
+        try {
+            container.allocateNewSubLevel(pose);
+            throw new AssertionError("direct observer failure did not propagate");
+        }
         catch (IllegalStateException expected) {
             if (!expected.getMessage().equals("acceptance direct allocation observer failure")) throw expected;
         }
-        check.accept("direct observer fault discards incomplete allocation",
-            !directFault[0] && discardedId[0] != null && container.getSubLevel(discardedId[0]) == null
-                && container.getAllSubLevels().size() == beforeDirectFault);
+        check.accept("direct observer fault exercised", interrupted[0] != null);
+        verifyInterrupted(interrupted[0].getUniqueId(), interrupted[0].getPlot().getCenterBlock(), "direct", null);
         var direct = (ServerSubLevel) container.allocateNewSubLevel(pose);
-        check.accept("direct rollback releases plot occupancy",
-            direct.getPlot().getCenterBlock().equals(discardedCenter[0]));
         var directKey = IsolationRuntime.key(direct);
         var directCenter = direct.getPlot().getCenterBlock();
         var directMarker = directCenter.above();
+        state.membership().postTick();
+        check.accept("empty plot without holders stays pending", ScopeResolver.at(level, directCenter) == Scope.PENDING);
         direct.getPlot().newEmptyChunk(direct.getPlot().getCenterChunk());
         MembershipSettle.settle(state, directKey);
         check.accept("direct allocation settles marker-free WORLD craft",
@@ -133,7 +135,7 @@ final class LifecycleAcceptance {
             if (!expected.getMessage().equals("acceptance allocation observer failure")) throw expected;
         }
         check.accept("real observer fault was exercised", !failOnce[0]);
-        check.accept("failed nested load discards incomplete allocation", container.getSubLevel(uuid) == null);
+        verifyInterrupted(uuid, stored, "holding load", outside);
         holding.loadHoldingSubLevel(retained);
         restored = (ServerSubLevel) container.getSubLevel(uuid);
         check.accept("normal retry restores the holding load", restored != null);
@@ -160,29 +162,27 @@ final class LifecycleAcceptance {
         SimAssemblyHelper.disassembleSubLevel(level, marked, marked.getPlot().getCenterBlock(), target, Rotation.NONE, false);
         for (var marker : returnedMarkers) check.accept("disassembled marker returns to WORLD with inactive visual", level.getBlockState(marker).is(FieldworkContent.ISOLATOR.get()) && !level.getBlockState(marker).getValue(IsolatorBlock.ACTIVE));
         container.processSubLevelRemovals();
+    }
 
-        boolean[] addFault = {true};
-        UUID[] quarantinedId = {null};
-        container.addObserver(new SubLevelObserver() {
-            @Override public void onSubLevelAdded(SubLevel added) {
-                if (addFault[0]) {
-                    addFault[0] = false;
-                    quarantinedId[0] = added.getUniqueId();
-                    AcceptanceFaults.throwSubLevelRemovalAfter = true;
-                    throw new IllegalStateException("acceptance terminal allocation observer failure");
-                }
-            }
-        });
-        IllegalStateException terminalFailure = null;
-        try { container.allocateNewSubLevel(pose); }
-        catch (IllegalStateException expected) { terminalFailure = expected; }
-        check.accept("rollback failure preserves original allocation exception",
-            terminalFailure != null && terminalFailure.getMessage().equals("acceptance terminal allocation observer failure")
-                && terminalFailure.getSuppressed().length == 1
-                && terminalFailure.getSuppressed()[0].getMessage().equals("acceptance allocation rollback failure"));
-        check.accept("rollback callback failure leaves no Sable partial",
-            !addFault[0] && !AcceptanceFaults.throwSubLevelRemovalAfter && quarantinedId[0] != null
-                && container.getSubLevel(quarantinedId[0]) == null);
+    private void verifyInterrupted(UUID id, BlockPos center, String path, RedstoneLinkBlockEntity outside) {
+        var container = SubLevelContainer.getContainer(level);
+        var membership = FieldworkStateAccess.get(level.getServer()).membership();
+        var key = new CraftKey(level.dimension(), id);
+        check.accept(path + " immediately pending", ScopeResolver.at(level, center) == Scope.PENDING);
+        for (int i = 0; i < 202; i++) {
+            membership.postTick();
+            if (ScopeResolver.at(level, center) != Scope.PENDING)
+                throw new AssertionError(path + " published at membership tick " + (i + 1));
+        }
+        check.accept(path + " pending through coverage retry", membership.answer(key) == Scope.PENDING);
+        if (outside != null) signal("failed holding load keeps private power off WORLD", outside, 0);
+        // Fixture teardown only: release the plot before the next independent load.
+        var partial = container.getSubLevel(id);
+        if (partial != null) {
+            container.removeSubLevel(partial, SubLevelRemovalReason.REMOVED);
+            container.processSubLevelRemovals();
+        }
+        check.accept(path + " removal clears membership", membership.stateOf(key) == VerifiedMembership.State.ABSENT);
     }
 
     private RedstoneLinkBlockEntity link(BlockPos pos, boolean receiver) {

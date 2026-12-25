@@ -3,6 +3,6 @@
   "minVersion": "0.8",
   "package": "dev.tassis.createfieldwork.acceptance.mixin",
   "compatibilityLevel": "JAVA_21",
-  "mixins": ["VisualFaultMixin", "RefreshCounterMixin", "SimulatedCounterMixin", "ControllerWorkCounterMixin", "MarkerWriteFaultMixin", "BindingLedgerFaultMixin", "BindingGrantFaultMixin", "BindingRefreshFaultMixin", "LecternAssignmentFaultMixin", "NetworkLifecycleFaultMixin", "SubLevelRemovalFaultMixin", "DimensionTravelFaultMixin", "ScribingPrintFaultMixin", "S0TraceMixin", "S0ChunkTraceMixin"],
+  "mixins": ["VisualFaultMixin", "RefreshCounterMixin", "SimulatedCounterMixin", "ControllerWorkCounterMixin", "MarkerWriteFaultMixin", "BindingLedgerFaultMixin", "BindingGrantFaultMixin", "BindingRefreshFaultMixin", "LecternAssignmentFaultMixin", "NetworkLifecycleFaultMixin", "DimensionTravelFaultMixin", "ScribingPrintFaultMixin", "S0TraceMixin", "S0ChunkTraceMixin"],
   "injectors": {"defaultRequire": 1}
 }

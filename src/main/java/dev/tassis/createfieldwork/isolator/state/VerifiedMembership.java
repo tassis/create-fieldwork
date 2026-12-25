@@ -323,6 +323,11 @@ public final class VerifiedMembership {
     private Coverage coverage(ServerSubLevel craft) {
         var box = craft.getPlot().getBoundingBox();
         if (box == null) return Coverage.UNDETERMINED;
+        // An interrupted allocation can expose EMPTY before any holder exists.
+        // Require evidence of a loaded plot, without requiring a center chunk.
+        if (box.minX() > box.maxX() || box.minY() > box.maxY() || box.minZ() > box.maxZ()) {
+            return craft.getPlot().getLoadedChunks().iterator().hasNext() ? Coverage.FULL : Coverage.UNDETERMINED;
+        }
         var loaded = new HashSet<ChunkPos>();
         for (var holder : craft.getPlot().getLoadedChunks()) loaded.add(holder.getPos());
         int x0 = Math.floorDiv(box.minX(), 16), x1 = Math.floorDiv(box.maxX(), 16);
