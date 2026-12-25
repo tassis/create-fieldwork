@@ -19,8 +19,8 @@ the V1 technical design defines the current implementation model; mandatory
 policies constrain changes; supporting contracts refine one feature. Historical
 notes never override those documents. Status-marked proposals carry authority
 only within their stated status; the [verified membership model](design/verified-membership.md)
-is approved (2026-12-24) with implementation pending, and amends V1 §8 only
-after S2/S3 land.
+has left proposal status — it is implemented (R1/R2, 2026-12-25) as the sole
+scope authority and supersedes V1 §8.
 
 ### Canonical authority
 
@@ -31,7 +31,7 @@ after S2/S3 land.
 
 ### Supporting current contracts
 
-- [Verified membership model](design/verified-membership.md): approved by the owner 2026-12-24 — a lazy verified-cache replacement for the V1 §8 eager lifecycle protocol; V1 §8 and the contract remain authoritative until S2/S3 implementation lands. S0 probes and the S1 shadow reconcile are executed (S1 passed with zero dangerous-direction divergences; findings and S2 inputs in the design doc §10 and the production acceptance record).
+- [Verified membership model](design/verified-membership.md): implemented (R1/R2, 2026-12-25) as the sole scope authority — a lazy verified-membership cache that replaced and supersedes the V1 §8 eager lifecycle protocol. The S0 probes, S1/S2 shadow stages and the R1 removal/R2 matrix are executed; see the design doc §10 and the production acceptance record.
 - [Ponder teaching contract](design/ponder-teaching.md): a shared airship opening followed by variant-specific lectern/binding chapters, with native controller distinctions and presentation boundaries.
 - [0.3.0 release scope](design/v030-release-scope.md): scribing-table clipboard/book outputs with a Print-only UI and shared/variant Ponder chapters, with pending player acceptance distinguished.
 - [Managed-controller binding contract](design/controller-binding-v02.md)
@@ -50,13 +50,12 @@ after S2/S3 land.
 ## Development and verification
 
 - [Production acceptance](testing/redstone-link-isolator-acceptance.md): main-only results, installer evidence, player observations, pending checks.
-- [R1 transaction-layer removal plan](plans/r1-transaction-removal/plan.md): one-shot removal stage plan (R1 build green, R2 acceptance matrix green, R3 docs) for moving scope queries entirely onto the verified-membership cache; preconditions, open decisions and the task checklist live there.
 - [v0.2 server binding](testing/v02-server-binding.md): production managed-controller routing, persistence and fault evidence, separate from the experiment.
 - [Controller player fixes](testing/controller-player-fixes.md): accepted airborne control, physical lectern checks, native channel UI and channel-preserving self-craft unbinding.
 - [v0.2 schematic comparison](testing/schematic-client-v02.md): implementation/headless evidence, engineering limits and the pending owner client matrix.
 - [Scoped refresh](testing/scoped-refresh.md): selection, counters, performance limits.
 - [Private-controller movement](testing/controller-movement-refresh.md): same-frequency receiver selection, range/session/reentry controls and the later local0.1.0 worktree build.
-- [S0 verified-membership facts](testing/s0-verified-membership-facts.md): empirical probe evidence fixing the lazy model's parameters (cadence M, materialization guard, mixin disposition) for the verified-membership proposal.
+- [S0 verified-membership facts](testing/s0-verified-membership-facts.md): empirical probe evidence fixing the lazy model's parameters (cadence M, materialization guard, mixin disposition) for the verified-membership model.
 - [Production mixin audit](testing/main-mixin-audit.md): exact hooks and transformed bytecode.
 - [Texture integration history](testing/placeholder-textures.md).
 - [GitHub Actions and CI-managed releases](testing/github-actions.md).

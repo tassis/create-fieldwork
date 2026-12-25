@@ -94,9 +94,10 @@ A server-owned source-visibility epoch and session stamp invalidate cache on sco
 | PRIVATE A ↔ PRIVATE B | Deny |
 | Any PENDING/unavailable source | Temporarily deny |
 
-- READY with zero isolators is WORLD; one or more is PRIVATE.
-- A known SubLevel not fully reconstructed is PENDING, never READY(empty).
-- A transfer overlay can deny individual positions in the ordinary world without disabling all WORLD traffic.
+- A craft with zero verified isolators is WORLD; one or more is PRIVATE.
+- A known SubLevel not fully reconstructed is PENDING, never an unverified WORLD.
+- A transitioning craft's endpoints resolve PENDING individually, without
+  disabling WORLD traffic for other positions.
 - Pair queries read snapshots and perform ownership/map lookups only: no block scan, registry repair or ACTIVE update.
 - Invalid private provenance never falls back to WORLD. Zero-isolator compatibility is not an excuse to introduce general upstream wireless fixes.
 
@@ -107,22 +108,22 @@ Production Java is under `src/main/java/dev/tassis/createfieldwork/`:
 ```text
 MinecraftServer instance
 └─ FieldworkServerState
-   ├─ IsolationRegistry       CraftKey → lifecycle + immutable marker positions
-   ├─ TransitionCoordinator   token → affected craft/positions + runtime state
+   ├─ VerifiedMembership      CraftKey → verified membership claim (sole scope authority)
+   ├─ BindingAuthority        brass BE device→grant index; block-driven re-index
    ├─ ControllerSources       server provenance and published entry scope
    ├─ PlayerSessions          player UUID/session → validated controller input provenance and lifecycle
    ├─ WirelessRefresh         dirty dimension/frequency work and update frames
-   └─ SourcePublications      source publication/visibility state
+   └─ SourcePublications      source publication/visibility state (dormant)
 ```
 
 | Component | Responsibility |
 |---|---|
 | `platform/FieldworkServerState`, `FieldworkStateAccess`, `mixin/platform/MinecraftServerMixin` | Server-instance holder, thread checks, cleanup |
-| `isolator/state/CraftKey`, `IsolationRegistry` | Craft identity, initialization, atomic marker-set publication and teardown |
+| `isolator/state/CraftKey`, `MarkerPosition`, `VerifiedMembership` | Craft identity and the verified-membership cache — the sole scope authority (membership design §§3–6) |
 | `wireless/scope/Scope`, `PairPolicy`, `ScopeResolver` | WORLD/PRIVATE/PENDING and pure ownership/provenance policy |
 | `wireless/train/TrainConditionQuery`, `wireless/publication/SourcePublications` | D02 visibility, epoch/session and publication windows |
-| `isolator/lifecycle/TransitionCoordinator`, `TransitionCapture`, `TransitionPostconditions`, `TransitionPublication` | Batch/barrier ordering and retry, immutable pre-mutation capture, ledger validation and candidate publication |
-| `wireless/refresh/WirelessRefresh`, `CreateReceiverRefreshPass`, `SimulatedReceiverRefreshPass` | Scoped recomputation, cleanup, update frames and one-shot permissions |
+| `isolator/lifecycle/IsolationRuntime`, `VisualUpdates` | Cold-path marker scan and invalidation seam, derived ACTIVE visuals |
+| `wireless/refresh/WirelessRefresh`, `CreateReceiverRefreshPass`, `SimulatedReceiverRefreshPass` | Scoped recomputation, cleanup and update frames (bounded 8-pass drain) |
 | `controller/routing/ControllerSources` and package-private validation/index/reconciliation collaborators | Server input provenance, endpoint indexes and retained refresh obligations |
 | `controller/session/PlayerSessions` | Server-generated player session identity and transition handling |
 | `isolator/ordinary`, `isolator/smart`, `isolator/binding` | Actual blocks/BEs, smart binding authority and derived visuals |
@@ -132,26 +133,38 @@ All mutations run on the server thread; queries use immutable snapshots. Avoid l
 
 Logout, dimension changes, level unload and server stop clean the relevant state. A new login with the same UUID cannot inherit an old entry. Context mismatch never silently grants WORLD. Clients do not own an authoritative registry. Failure to resolve the pinned stack's logical-server context must be diagnosed/rejected rather than silently allowed.
 
-## 5. Registry reconstruction
+## 5. Membership reconstruction
+
+The verified-membership cache (membership design §§3–6) is the sole authority.
+Entry states are ABSENT / UNVERIFIED / WORLD / PRIVATE; there is no
+INITIALIZING/READY/FAILED_CLOSED vocabulary and no separately persisted
+count/private flag.
 
 ```text
-UNINITIALIZED → INITIALIZING → READY(immutable positions)
-                      └────→ FAILED_CLOSED until trustworthy reconstruction
+(first query / observer add / marker change) → UNVERIFIED
+UNVERIFIED ──scan sees a marker (any coverage)──────────────→ PRIVATE(positions)
+UNVERIFIED ──scan, no marker, FULL coverage + one-tick guard→ WORLD
+UNVERIFIED ──scan, coverage/guard unmet─────────────────────→ UNVERIFIED (PENDING; backoff retry)
+WORLD ──coverage basis lost / cadence revalidate────────────→ UNVERIFIED (fail closed)
+observer remove / orphan backstop ─────────────────────────→ ABSENT (PENDING; entry dropped)
 ```
 
-FAILED_CLOSED describes authorization, not a guarantee that every receiver writer has successfully reached zero; see failure handling below.
-
-- Store immutable BlockPos/packed positions. Duplicate registration/removal is idempotent; counts cannot go negative.
-- Rebuild from isolator **block identity**, not instantiated BEs or saved ACTIVE flags. Packed BE tags may exist before BE instances.
-- Publish one complete set after all relevant loaded plot chunks are restored.
-- Placement/replacement/break/explosion update explicit mutation paths; do not wait for an arbitrary BE tick.
-- `0↔1` changes scope and refreshes. Non-boundary changes maintain set/visual consistency without changing privacy.
-- Unload/destroy clears registry state without exposing still-live stale endpoints as READY(empty).
-- Restart reconstructs saved block facts. Normal READY/count/private flags are not persisted separately.
-- A scope lookup for an active, unblocked but missing registry entry queues the
-  dimension/UUID once. Server post-tick resolves that UUID again and reconstructs
-  only a still-live, still-initializing craft. Removed UUIDs cannot nominate the
-  next occupant of a reused plot. Missing lookups do not create registry entries.
+- Rebuild from isolator **block identity** (`IsolationRuntime.markers`), not
+  instantiated BEs or saved ACTIVE flags. Packed BE tags may exist before BE
+  instances.
+- Placement/replacement/break/explosion fire vanilla callbacks that invalidate the
+  claim to UNVERIFIED; the post-tick scan re-derives the set. Do not wait for an
+  arbitrary BE tick.
+- `0↔1` changes scope and refreshes. Non-boundary changes maintain
+  set/visual consistency without changing privacy.
+- Unload/destroy tears the entry down through the observer without exposing
+  still-live stale endpoints as WORLD.
+- Restart reconstructs saved block facts lazily: the first query materializes a
+  scan entry and answers PENDING until the scan resolves.
+- A scope lookup for an unseen craft queues its dimension/UUID once; the post-tick
+  loop resolves it only while the craft is still live in its container. Removed
+  UUIDs cannot nominate the next occupant of a reused plot. Missing lookups do
+  not create entries.
 
 ## 6. Controllers and membership
 
@@ -204,71 +217,46 @@ Keep full descriptors, strict match counts and `required=true/defaultRequire=1`.
 | Train `tickCompletion(...)Z` and its single global-power call | Coordinate visibility, cache and PENDING only for that consumer |
 | Controller `handleItem` → `receivePressed` | Keep upstream call; capture validated server source context |
 | Controller reuse/events | Reconcile exact affected position, published scope and validity; low-frequency complete safety sweep only |
-| Sable/Simulated outer lifecycle methods | Exception-safe narrow wrappers; retain upstream transfer algorithm |
+| Sable addition/removal (`SubLevelObserver`) | Invalidate or drop membership. Empty bounds require a loaded holder before WORLD publication. Sable owns allocation failure recovery. |
 
-Create cleans dead entries; Simulated's direct loop does not. Restricted/PENDING/overlay sources therefore need liveness checks to prevent dead cached endpoints being reauthorized after plot reuse. WORLD/WORLD preserves upstream behavior. Arbitrary third-party endpoints that falsely report `isAlive=true` are outside this guarantee.
+Create cleans dead entries; Simulated's direct loop does not. Restricted/PENDING sources therefore need liveness checks to prevent dead cached endpoints being reauthorized after plot reuse. WORLD/WORLD preserves upstream behavior. Arbitrary third-party endpoints that falsely report `isAlive=true` are outside this guarantee.
 
 Do not replace the network handler, add a competing ordinary Redirect, target decorated private Sable handler names, intercept `Level#getSignal` or introduce gateway exceptions.
 
-## 8. Lifecycle and publication protocol
+## 8. Lifecycle and publication
 
-| Operation | Outer boundary |
-|---|---|
-| Load | Successful, non-null `SubLevelSerializer.fullyLoad` return |
-| Assembly | `SubLevelAssemblyHelper.assembleBlocks` |
-| Disassembly | Simulated `SimAssemblyHelper.disassembleSubLevel` |
-| Split | No split wrapper. Each native child assembly observes actual endpoint and marker movement, including stale air-only requests. |
-| Move | `moveBlocks` captures old and destination networks, including direct moves and moves inside another operation. |
-| Allocation/removal | Container return and exact UUID presence/absence, including plots without markers. |
-| Block identity | Isolator callbacks plus the chunk mutation boundary for pre-callback authorization, nested edits and transmitter publication. |
+The eager 8-step transition protocol (tokens, overlays, barriers, candidate
+views, one-shot permits, quarantine) is removed. Lifecycle is now event-driven:
+Sable owns the physical operation, Fieldwork observes it through public seams and
+re-derives verified membership on the post-tick loop. The
+[verified-membership model](verified-membership.md) §§4–6 is the current
+lifecycle/publication authority; this section retains only the durable timing
+facts and the removal postcondition.
 
-An observer sees addition before full content restoration and removal before UUID deletion. A per-block `afterMove` precedes source clearing and cannot prove a batch completed. The shared boundaries above cover these gaps. Enumerate blocks only on cold paths.
+An observer sees addition before full content restoration and removal before UUID
+deletion. A per-block `afterMove` precedes source clearing and cannot prove a
+batch completed. Enumerate blocks only on cold paths (the post-tick scan), never
+in a scope query.
 
-Container removal preserves the complete old craft/position/controller footprint
-and barrier through withdrawal. A detached craft's marker blocks are represented
-by Sable's serialized/holding data, so live plot block state is not a stable
-postcondition. The active container must no longer contain the UUID before removal
-can publish; incomplete removal or exceptions remain quarantined. This does not
-claim recovery of already-lost serialized content under D01.
+Container removal preserves the old craft footprint and publishes only after the
+active container no longer contains the UUID. A detached craft's marker blocks are
+represented by Sable's serialized/holding data, so live plot block state is not a
+stable postcondition. Incomplete removal or exceptions remain fail-closed
+(PENDING). This does not claim recovery of already-lost serialized content under
+D01.
 
-Each root owns a token, affected craft and source/destination positions. Normal nested moves share their root; unrelated roots can complete independently. Overlapping operations cannot skip existing barriers.
+Normal changes at T re-derive membership and refresh receivers on the post-tick
+loop; the settle is event-driven with a cadence backstop rather than a fixed T+1
+deadline (N6 soft). Native receiver registration can follow the write; merge the
+pre/post frequency footprint and include the moved Create receiver at its new
+position even before native registration. Final refresh is always Create before
+Simulated. Only previously legal cache may linger; new signals and control use
+current authorization.
 
-### Normal transition
-
-1. Validate server context/affected sets; install overlays and mark affected craft INITIALIZING.
-2. Fence new contributions and stage controller authority before callbacks. Physical writes need not drain cached receiver power first. Explicit controller binding changes retain pre-mutation withdrawal.
-3. Execute upstream work in nested context. Add newly known destination positions/UUIDs to the overlay before they are queryable.
-4. After content transfer, build a trustworthy candidate from actual block identity on the cold path; do not publish it to ordinary queries yet.
-5. Keep the token/barrier and refresh receivers using the controlled candidate view. Drain scoped work. Ordinary queries still see pending. Callbacks can observe candidate-authorized results receiver by receiver; this is **not** simultaneous circuit-side-effect commit.
-6. Only after final refresh succeeds, install candidate snapshots and remove **this token's** overlay in a callback-free server-thread memory step. Other tokens remain.
-7. Update derived ACTIVE visuals. Log/retry visual failures without reversing authoritative marker counts/privacy. Callback-induced authoritative changes enter their own transitions.
-
-Normal changes at T must settle by the end of server tick T+1. Native receiver registration can follow the write; merge the pre/post frequency footprint and include the moved Create receiver at its new position even before native registration. Final refresh is always Create before Simulated. Only previously legal cache may linger; new signals and control use current authorization.
-
-Reentrant publication or overlapping completed changes retain local holders and coalesce at post-tick. Revalidate unproven move intents before retry. Once trustworthy and stable at T, restore by T+1 without requiring another notification. A failed upstream operation or binding reset is not a completed physical edit. Keep its named quarantine and propagate upstream exceptions. Neither elapsed time nor a missing plot proves WORLD.
-
-### Candidate-view permissions
-
-A server-owned one-shot permit grants candidate access to one precisely targeted updater entry. It ignores only its own token's overlay; all other pending tokens still deny. Candidate results use the same pair policy and upstream range, never unconditional allow.
-
-The permit is consumed into an update frame. Reentrant callbacks open their own
-ordinary frames and cannot inherit candidate access. A global boolean or broadly
-inherited ThreadLocal would be unsafe.
-
-Required tests include: candidate refresh gets final values; callbacks cannot borrow permissions; refresh failure retains the token; binding withdrawal failure prevents unauthorized input. No general redstone/mechanical rollback is promised.
-
-### Partial refresh failure
-
-Publication/barrier ordering does not make receiver callbacks rollbackable. A receiver updated before another throws may already have produced authorized side effects.
-
-On partial failure:
-
-1. Retain the token, revoke unused candidate permits and withhold stable READY authorization.
-2. Make a bounded safe retraction/recompute pass under ordinary pending policy. Capture each receiver's result independently so the first error does not skip the rest.
-3. Claim conservative output only for successfully reconciled receivers. Already-observed mechanical effects are not undone.
-4. If a writer keeps throwing, record **authorization closed, OUTPUT_UNCONFIRMED**. Retain the barrier and identify failed targets for reconstruction/repair. Do not claim all signals are zero or mark that acceptance case passed.
-
-An unconfirmed output is not a reason to undo a physical move. Maintain authorization fences and retry after successful writes. Never hide a thrown upstream exception.
+A receiver writer that keeps throwing is not rollbackable: the affected claim
+fails closed (PENDING) and the failure is logged with diagnostics. Already-observed
+mechanical effects are not undone, no general redstone/mechanical rollback is
+promised, and a thrown upstream exception is never hidden.
 
 ## 9. Scoped wireless refresh
 
@@ -276,7 +264,7 @@ An unconfirmed output is not a reason to undo a physical move. Maintain authoriz
 - Use endpoint snapshots and frequency buckets in affected server levels, covering old/new sides and receivers outside the craft. Remove dead entries safely outside live iteration.
 - Use audited upstream update adapters, including LinkBehaviour `newPosition`/callback semantics; do not reinvent aggregation or spread one receiver's result to another.
 - Refresh Simulated direct consumers after Create within the same T+1 deadline.
-- Merge dirty work, iterate snapshots and bound reentry. Failure to stabilize retains the affected barrier and output status, without freezing unrelated craft.
+- Merge dirty work, iterate snapshots and bound reentry. Failure to stabilize keeps the affected claim fail-closed and logs output status, without freezing unrelated craft.
 
 Immutable `RefreshScope` selections use dimension → frequency set or
 all-in-that-dimension fallback. Collect old keys **before touch**, add
@@ -284,9 +272,9 @@ destination/final keys and retain the union through repair, including related
 controller old dimensions. Unknown load/publication frequencies expand only
 involved dimensions.
 
-Ordinary callbacks cannot borrow candidate views; nested requests merge into subsequent synchronous passes (8-pass bound). Controller device/lectern/lifecycle events target indexed endpoints; ordinary movement and same-dimension teleport/ack schedule no Fieldwork controller work. Pure WORLD position notifications retain Create's existing semantics.
+Ordinary callbacks cannot bypass the pair policy; nested requests merge into subsequent synchronous passes (8-pass bound). Controller device/lectern/lifecycle events target indexed endpoints; ordinary movement and same-dimension teleport/ack schedule no Fieldwork controller work. Pure WORLD position notifications retain Create's existing semantics.
 
-A READY PRIVATE→PRIVATE marker mutation can skip receiver recomputation only with a real second-marker witness, consistent index/block state and no active/relevant barrier. Temporarily update the set, then reconcile actual block identity in `finally`; do not overwrite nested failures. First/last marker changes still use synchronous barriers/ledger.
+A marker mutation invalidates the claim to UNVERIFIED and re-derives it on the post-tick scan; first/last marker changes still refresh receivers through the bounded drain. Do not overwrite nested failures.
 
 Simulated has no permanent frequency reverse index here: selected-dimension position indexes are still linearly filtered. Same-frequency dense networks may approach receivers × endpoints work. Counters demonstrate reduced updater calls, not an MSPT improvement percentage. See [scoped-refresh evidence](../testing/scoped-refresh.md).
 
@@ -296,26 +284,35 @@ structural source/session/lectern identity/key/level and alive input qualify.
 Other transitions use unrestricted old/new networks even at unchanged positions.
 Filter union distinguishes absent keys, ALL and NONE, and reentrant unrestricted
 work widens later synchronous passes. Invocation filtering never grants source
-visibility or skips discovery/cleanup. Sources, native range/strength and the
-exact candidate permit remain upstream/fenced; see
-[controller movement evidence](../testing/controller-movement-refresh.md).
+visibility or skips discovery/cleanup. Sources and native range/strength remain
+upstream; see [controller movement evidence](../testing/controller-movement-refresh.md).
 
 ## 10. Failure responsibility and D01
 
-Fieldwork is responsible for missing registry entries, initialization gaps, duplicate callbacks, stale private contributions, incomplete reconstruction published as READY, and failed A contaminating unrelated B.
+Fieldwork is responsible for missing membership entries, reconstruction gaps, duplicate callbacks, stale private contributions, an incomplete reconstruction published as WORLD, and failed A contaminating unrelated B.
 
-Context/overlay setup failure, incomplete enumeration, untrustworthy candidates, BEGIN retraction failure and final-refresh failure are Fieldwork/integration failures. Keep affected authorization closed and handle output as above. **Only** after trustworthy reconstruction and authoritative block-state inspection proves actual absence does D01's physical upstream-loss boundary apply. Normal return, an empty BE set or failed scan is not proof of physical loss.
+Cold-scan, coverage and refresh failures are Fieldwork/integration failures. Keep
+the affected claim fail-closed (PENDING) and log diagnostics. **Only** after a
+trustworthy reconstruction and authoritative block-state inspection proves actual
+absence does D01's physical upstream-loss boundary apply. Normal return, an empty
+BE set or a failed scan is not proof of physical loss.
 
-D01 defers restoring blocks/data already lost by upstream and preserving the former intent of nonexistent isolators across crashes:
+D01 defers restoring blocks/data already lost by upstream and preserving the
+former intent of nonexistent isolators across crashes:
 
-- Runtime uncertainty/reconstruction failure remains affected-only FAILED_CLOSED, with diagnostics and possibly unconfirmed output.
-- A complete trustworthy reconstruction follows actual surviving blocks; if all isolators physically disappeared, zero means WORLD.
-- Unrelated success cannot release failure. Explicit valid reconstruction/teardown may release it; timers never grant WORLD.
-- Do not invent phantom markers from ACTIVE/history, auto-rollback general transfer, or persist normal registry state.
-- Marker ledgers support diagnostics/consistency checks, not a permanent guarantee to restore original intent after upstream data loss.
-- The lost-marker restart control remains expected-unsafe evidence outside the deferred stronger guarantee.
+- Runtime uncertainty/reconstruction failure remains affected-only PENDING, with
+  diagnostics and possibly unconfirmed output.
+- A complete trustworthy reconstruction follows actual surviving blocks; if all
+  isolators physically disappeared, zero means WORLD.
+- Unrelated success cannot release a fail-closed claim. A trustworthy
+  reconstruction/teardown may release it; timers never grant WORLD.
+- Do not invent phantom markers from ACTIVE/history, auto-rollback general
+  transfer, or persist normal membership state.
+- The lost-marker restart control remains expected-unsafe evidence outside the
+  deferred stronger guarantee.
 
-A future exceptional journal needs a separate design and interruption/I/O tests. Test JSON or `SavedData.setDirty` alone is not durability.
+A future exceptional journal needs a separate design and interruption/I/O tests.
+Test JSON or `SavedData.setDirty` alone is not durability.
 
 ## 11. Block and player content
 

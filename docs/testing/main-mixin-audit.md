@@ -22,11 +22,6 @@ Method signatures below use short class names; source contains actual descriptor
 | `wireless.TrainConditionMixin` | `tickCompletion(Level,Train,CompoundTag)Z` WrapMethod; its `hasAnyLoadedPower(Couple)Z` INVOKE require1/allow1 | WORLD visibility/cache/PENDING; other callers unaffected |
 | `wireless.NetworkRegistrationMixin` | `addToNetwork`, `removeFromNetwork` and `onUnloadWorld(LevelAccessor)` WrapMethod, one exact method each | Capture source, epoch/publication, unload cleanup and last-member handling |
 | `wireless.LinkPublicationMixin` | `RedstoneLinkBlockEntity.read(CompoundTag,HolderLookup.Provider,boolean)V` TAIL require1/allow1 | Unregistered source indexing; reconstruction before Level attachment |
-| `isolator.AssemblyLifecycleMixin` | `assembleBlocks` and `moveBlocks`, one exact WrapMethod each | Outer completion, pre-write source/destination barriers and marker ledger |
-| `isolator.LoadLifecycleMixin` | `fullyLoad(ServerLevel,SubLevelData)ServerSubLevel`, one WrapMethod | Initialization and success/null/failure cleanup |
-| `isolator.ContainerLifecycleMixin` | `allocateSubLevel` and `removeSubLevel`, one exact WrapMethod each | UUID INITIALIZING, pre-return partial-allocation rollback/fallback quarantine and teardown |
-| `isolator.DisassemblyLifecycleMixin` | `SimAssemblyHelper.disassembleSubLevel(...)V`, one WrapMethod | WORLD destination protection and inactive returned markers |
-| `isolator.MarkerMutationMixin` | `LevelChunk.setBlockState(BlockPos,BlockState,boolean)BlockState`, one WrapMethod | Index native source transmitter changes (D02 publications); isolator identity fence retired 2026-12-24 per verified-membership §11-3, marker callbacks own index maintenance outside active transitions |
 | `controller.routing.ManualControllerEntryMixin` | `LinkedControllerServerHandler$ManualFrequencyEntry` interface/unique fields; no replacement | Provenance/session/published-scope metadata |
 | `controller.routing.ControllerPacketMixin` | `handleItem`'s `receivePressed(...)V` INVOKE require1/allow1 | Validated server packet context for handheld/lectern input |
 | `controller.routing.ControllerHandlerMixin` | `receivePressed`'s `Collection.add(Object)Z` and `ManualFrequencyEntry.updatePosition(BlockPos)V`, each INVOKE require1/allow1 | Managed native-add recovery and accepted position/source reconciliation; no tick injection |
@@ -47,19 +42,19 @@ Method signatures below use short class names; source contains actual descriptor
 | `schematic.client.SchematicOffhandOverlayMixin` | `SchematicHotbarSlotOverlay.renderOn` HEAD cancellable require1/allow1 | Suppress native selected-slot overlay for offhand assistance |
 | `schematic.client.ClientBlockChangesMixin` | `LevelChunk.setBlockState` RETURN require1 | Coalesce native schematic cache rebuild after client block changes |
 
-These 25 common and six client entries match the 31 classes listed across the two
+These 20 common and six client entries match the 26 classes listed across the two
 strict production configs. No `Level#getSignal` interception, player-move
 authority hook or replacement of the full network handler is used.
 
 ## Lifecycle ordering follow-up (2026-11-22)
 
-An audit after the direct-Sable-allocation fix found no second mixin that assumes
-an absent outer transaction. In particular, lectern reconciliation during an
-active transition resolves affected endpoints through the held barrier as
-`PENDING`; final publication recaptures and stages those endpoints with the
-candidate view. `ServerPlayer#setGameMode` remains a server-authority mutation:
-its reconciliation reaches the common owner-thread check and intentionally fails
-fast rather than silently accepting an off-thread game-mode write.
+An audit after the direct-Sable-allocation fix found no mixin that assumes an
+outer transaction barrier; since R1 there is no transaction layer at all, and
+lectern reconciliation during a craft transition simply resolves the affected
+endpoints as `PENDING` from the verified-membership cache.
+`ServerPlayer#setGameMode` remains a server-authority mutation: its
+reconciliation reaches the common owner-thread check and intentionally fails fast
+rather than silently accepting an off-thread game-mode write.
 
 The audit did find one adjacent event-ordering defect outside the mixin list.
 `FieldworkChunkEvents` queued off-thread load/unload intent, while a newer
@@ -190,30 +185,24 @@ destination can skip placement callbacks. Keep the before/after footprint
 and validate marker transfer independently of normal return.
 
 Container addition precedes content restoration; removal notification precedes
-UUID deletion. Keep allocation rollback, successful full-load and confirmed
-removal boundaries. Disassembly needs the returning WORLD footprint. Native
-registration handles normal endpoints; a restored Create receiver may still be
-absent from its bucket. Use its destination BE at the existing targeted
-`updateNetworkOf` seam. No extra receiver, vanilla signal or physics hook.
+UUID deletion. Fieldwork uses the container observer for both events and leaves
+allocation cleanup to Sable. Empty bounds without holders stay PENDING. Disassembly needs
+the returning WORLD footprint. Native registration handles normal endpoints; a
+restored Create receiver may still be absent from its bucket. Use its destination
+BE at the existing targeted `updateNetworkOf` seam. No extra receiver, vanilla
+signal or physics hook.
 
 ## Driver isolation
 
-The `src/tools/acceptance/` tool has publication, visual, marker-write, binding-ledger/grant/
-withdrawal/refresh, lectern-assignment and post-removal faults plus two counters. Driver-only
-flags never supply authorization/registry answers or ship. Fault injections
-supply no-op/throw/nested inputs; counters observe work without changing behavior.
-
-`SplitTraceMixin` observes `TransitionCoordinator` only in the acceptance
-driver. All probes are non-cancelling, with one site per named method, no
-slices or ordinals. Let `T` denote `TransitionCoordinator$Transaction`,
-`B` denote `ControllerSources$BindingChange`, and `L` denote `ServerLevel`.
-HEAD: `begin(String,L,Iterable):void`, `touch(T,CraftKey):void`,
-`position(T,L,BlockPos):void`, `allocationFailed():void`,
-`end(String,boolean):void`, `publish(T):Set`, `fail(T,Throwable):void`.
-RETURN: `begin(String,L,Iterable,B):void`, `beginAllocation(L,UUID):void`,
-`validLedger(T):boolean`, `publish(T):Set`. Private frame and transaction
-fields are read reflectively only during the `split` phase. See the
-[heatmap reproduction](redstone-link-isolator-acceptance.md#heatmap-split-publish-conflict--2026-12-14).
+The `src/tools/acceptance/` tool has network-lifecycle, dimension-travel,
+lectern-assignment, marker-write, scribing-print, binding
+ledger/grant/refresh and visual faults plus refresh, simulated and
+controller-work counters. Driver-only flags never supply authorization or scope
+answers or ship. Fault injections supply no-op/throw/nested inputs; counters
+observe work without changing behavior. Fault mixins hook surviving decision
+points (the bounded refresh drain, `reconcileOne`, the binding ledger/grant
+paths, `IsolationRuntime.visual`), not removed transaction machinery. The S0
+trace mixins are phase-gated on `fieldwork.acceptance.phase=s0`.
 
 Historical `testmod` runs without main. Use `verifyFieldworkAcceptance`, not prototype passes, for production evidence.
 

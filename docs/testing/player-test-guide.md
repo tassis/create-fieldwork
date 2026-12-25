@@ -243,10 +243,10 @@ Test disassembly/reassembly/split, final-marker break/replacement/explosion, lea
 
 - Headless success does not replace client rendering, GUI/codec, multiplayer, real-explosion or performance testing.
 - A long-lived unregistered WORLD transmitter with unknown frequency can conservatively defer unrelated Low conditions until registration/removal/unload. This is a liveness limitation, not private-signal leakage.
-- Strong recovery after upstream block/data loss and a durable recovery journal are deferred. Receiver/circuit side effects are not rollbackable transactions.
-- Failed operations retain named barriers and log `withheld transaction`. Permission-level2 operators can use `/fieldwork status` and `/fieldwork repair <token>`. Repair validates marker intent/baselines and saves before release; it cannot force-clear an invalid barrier or repair arbitrary data corruption.
+- Strong recovery after upstream block/data loss and a durable recovery journal are deferred. Receiver/circuit side effects are not rollbackable.
+- Failed operations fail closed (PENDING) and are logged with diagnostics; an incomplete removal or an uncertain claim is never published as authorized. Permission-level2 operators can use `/fieldwork status`, which reports the verified-membership entry count, begun state and visual backlog. Recovery is event-driven re-derivation on the post-tick loop, not a manual repair command.
 - Visual synchronization failures retry without reversing committed privacy.
 
-Include the exact JAR hash, full mod versions, `latest.log`, scene coordinates/assembly method, frequencies, input/output strengths, operation sequence and any SubLevel UUID/transaction token. Back up an anomalous world before experimenting; do not hide a failure by deleting registry state or repeatedly overwriting the world.
+Include the exact JAR hash, full mod versions, `latest.log`, scene coordinates/assembly method, frequencies, input/output strengths, operation sequence and any SubLevel UUID. Back up an anomalous world before experimenting; do not hide a failure by deleting state or repeatedly overwriting the world.
 
 See [production acceptance](redstone-link-isolator-acceptance.md) for automated coverage and outstanding checks.

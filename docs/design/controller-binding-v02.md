@@ -18,8 +18,8 @@ controller while preserving channels and name.
   craft are redundant witnesses, while grants across different crafts conflict
   and deny.
 - A server-owned Loaded authority indexes valid records only. Target resolution
-  requires matching actual containing Sable UUID, READY private registry, loaded
-  exact BE, no active/failed transaction and matching revocation generation.
+  requires a matching actual containing Sable UUID, a verified PRIVATE membership
+  claim, the loaded exact BE and a matching revocation generation.
 - A per-server overworld SavedData ledger records issued/revoked generations.
   It supplies no target, never grants access and never converts managed to ordinary.
   Missing/corrupt entries deny. No static cross-server map or hot-path craft scan.
@@ -29,8 +29,9 @@ controller while preserving channels and name.
 ## Mutations
 
 1. Server valid crouch-controller interaction on smart block: resolve actual craft
-   and READY state; reject incompatible existing binding, then issue/reuse device
-   and record matching generation in this BE. Mark persistent records dirty.
+   and verified PRIVATE membership state; reject incompatible existing binding,
+   then issue/reuse device and record matching generation in this BE. Mark
+   persistent records dirty.
 2. Explicit unbind: one bound controller alone in the player2x2/table3x3 grid.
    Preserve channels/name and unrelated components. Preview is pure; retain old
    device UUID plus a denial-only pending marker in the result until actual
@@ -61,9 +62,8 @@ use-first guard only retries already-pending crafted results; failure prevents
 activation/placement. A ResultSlot hook handles real extraction, never preview.
 Failed commits keep one unusable pending output and allow vanilla to consume one
 ingredient, including shift-take, rather than throwing after output delivery and
-duplicating an ingredient. Pending state survives lectern forms. Retrying is
-refused while any named failed transaction remains; after repair, native use can
-finish the pending item. No new item becomes ordinary before the full commit.
+duplicating an ingredient. Pending state survives lectern forms. No new item
+becomes ordinary before the full commit.
 
 Active offhand schematic handling yields controller and native lectern right-
 clicks to vanilla instead of consuming the tool action or sending synthetic use
@@ -89,11 +89,11 @@ Identity/mode/revision/session/target changes withdraw old pressed contributions
 even at identical frequency/position/private scope. Only fully stable position
 updates may use the private-receiver shortcut. D02 train observers remain WORLD.
 
-Loaded grants and marker candidates must have a coherent final transaction view
-for the exact permitted updater; regular callbacks remain blocked. All throwable
-publication precedes barrier release. Last smart entry removal refreshes managed
-sources even if an ordinary marker keeps the craft private. Chunk unload/load,
-Sable transactions and packed BE load drive index changes automatically.
+Loaded grants re-derive from blocks on scope change: a verified-membership scope
+transition re-indexes the affected crafts' brass BEs before the refresh
+(`BindingAuthority.reindexCrafts`). Last smart entry removal refreshes managed
+sources even if an ordinary marker keeps the craft private. Chunk unload/load and
+packed BE load drive index changes automatically.
 
 ## Pinned event-hook constraints
 
@@ -130,10 +130,10 @@ Local bytecode dumps under `.audit/` are optional reconstruction evidence, not
 architecture authority. Any pinned artifact difference is a stop condition, not
 permission to weaken mixin cardinality.
 
-Container removal captures and withdraws the old craft/position/device footprint
-before upstream mutation. Once detached, marker blocks live in Sable serialized or
-holding data, so live plot block state is not a valid postcondition. Publication
-requires active-container UUID absence; incomplete removal retains the barrier.
+Container removal withdraws the old craft/position/device footprint. Once
+detached, marker blocks live in Sable serialized or holding data, so live plot
+block state is not a valid postcondition. Publication requires active-container
+UUID absence; incomplete removal remains fail-closed (PENDING).
 
 ## Content and acceptance boundaries
 
@@ -143,7 +143,7 @@ requires active-container UUID absence; incomplete removal retains the barrier.
 - Selected gray/brass rim textures only; original full top textures retained.
 - Main-only tests must observe actual Create/Simulated receiver outputs; direct
   ledger tests are not interaction or routing acceptance. Native lectern and
-  independent JVM persistence are separately exercised. Faults retain barriers.
+  independent JVM persistence are separately exercised. Faults remain fail-closed.
 - Exclude all experimental mixins from ordinary/main acceptance/shipping.
 - True client interaction and client schematic work have separate gates; no GUI
   or complete copy protection claim follows from a headless build.

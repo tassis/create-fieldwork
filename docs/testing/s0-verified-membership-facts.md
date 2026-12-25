@@ -1,12 +1,14 @@
 # S0 Verified-Membership Empirical Facts — 2026-12-24
 
 Test-only empirical probe evidence for the lazy [verified-membership
-proposal](../design/verified-membership.md) §10 stage S0. The probe runs against
-production main (it **reads** the eager registry, never writes it) and answers
-the questions S0 was authorized to fix: assembly/load synchronicity, silent
-mutation paths, explosion/holding/move event coverage, coverage semantics, and
-the `SubLevelObserver.tick` seam. Conclusions here feed the §11 parameter
-resolutions; they are facts, not design changes.
+model](../design/verified-membership.md) §10 stage S0, recorded 2026-12-24. The
+model is now implemented and the eager registry has since been removed (R1);
+this document preserves the S0 facts as observed then, when the probe ran
+against production main and **read** the then-eager registry (never writing it).
+It answers the questions S0 was authorized to fix: assembly/load synchronicity,
+silent mutation paths, explosion/holding/move event coverage, coverage
+semantics, and the `SubLevelObserver.tick` seam. Conclusions here fed the §11
+parameter resolutions; they are facts, not design changes.
 
 ## Run context
 
@@ -177,7 +179,7 @@ All six successful runs' shared-stage event sequences were identical (the
 final run only added the craft2 plot-transfer events and one assertion on
 top). No flaky ordering, missing callback, or count drift was observed.
 
-## Parameter implications (proposal §11)
+## Parameter implications (§11)
 
 | §11 item | S0 outcome |
 |---|---|

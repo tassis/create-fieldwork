@@ -35,7 +35,7 @@ provide context only and cannot override current requirements.
 | Package | Architectural responsibility |
 |---|---|
 | `platform` | Bootstrap, registration, commands, events, and logical-server lifetime |
-| `isolator` | Blocks, block entities, binding authority, craft state, and lifecycle transactions |
+| `isolator` | Blocks, block entities, binding authority, craft state, and the verified-membership cache |
 | `controller` | Endpoint provenance, routing, sessions, lecterns, and reset behavior |
 | `wireless` | Scope policy, receiver refresh, source publication, and train visibility |
 | `schematic` | Comparison, masks, inputs, server-owned material-list workstation, and client-only rendering assistance |
@@ -47,14 +47,14 @@ formatting rules are in the [code organization policy](code-organization-policy.
 
 ## State and dependency boundaries
 
-- `FieldworkServerState` is the composition root and owns registry, transition,
-  binding, controller, refresh, publication, train, and visual services.
+- `FieldworkServerState` is the composition root and owns membership, binding,
+  controller, refresh, publication, train, and visual services.
 - Isolation state and lifecycle code must not depend on Minecraft client classes.
 - Binding authority is separate from controller endpoint routing. A managed
   controller stores a device identity, not a trusted target craft identity.
 - Receiver refresh and source publication remain separate responsibilities.
-- The isolation registry stores stable craft keys and positions, not long-lived
-  loaded-craft references.
+- The verified-membership cache stores stable craft keys and positions, not
+  long-lived loaded-craft references.
 - Schematic client code may consume synchronized or local presentation state but
   must not decide server authorization.
 - `integration.ponder` contains client-only teaching adapters and scene animation.
@@ -68,25 +68,26 @@ formatting rules are in the [code organization policy](code-organization-policy.
 
 ## Lifecycle and publication ordering
 
-Lifecycle mutations must preserve the transaction protocol described by the V1
-design:
+Lifecycle is event-driven; the eager transaction protocol (barriers, tokens,
+candidate views, quarantine) is removed. The
+[verified-membership model](verified-membership.md) §§4–6 is the authority:
 
-1. capture the affected craft, position, controller, and network footprint before
-   upstream mutation;
-2. install craft and position barriers;
-3. stage controller authority and deny new unauthorized input while barriers remain active; physical edits do not require clearing old receiver cache before the write;
-4. perform the upstream mutation and validate ledger/postconditions;
-5. run final Create receiver refresh before Simulated receiver refresh;
-6. publish or forget registry state;
-7. reclassify source publications and commit visibility;
-8. release barriers only after every throwable authoritative stage succeeds.
+1. Sable performs the physical mutation; Fieldwork installs no pre-write fence
+   or barrier. Physical edits do not require clearing old receiver cache first.
+2. Public seams (container observers, vanilla marker callbacks, chunk events)
+   invalidate or repair the affected craft's verified-membership claim.
+3. The post-tick loop re-derives the claim from cold-path block scans under the
+   coverage/guard rules, then batches one scoped refresh (Create before
+   Simulated).
+4. Scope-affecting state changes re-key the D02 visibility epoch and re-derive
+   the affected crafts' binding grants from blocks before refreshing.
 
-Split has no separate root. Use native reassembly and the shared move boundary.
-Completed changes and newly trustworthy ownership at T must settle by the end
-of T+1. Coalesce reentrant work without resetting deadlines. Retry affected
-footprints only; never poll all plots or grant access by timeout.
-Failure retains a named quarantine and retry footprint. Visual synchronization is
-post-commit and must not turn a committed authoritative transition into rollback.
+Split has no separate root; use native reassembly. Completed changes and newly
+trustworthy ownership at T settle on the post-tick loop with a cadence backstop,
+not a fixed T+1 deadline (N6 soft). Coalesce reentrant work. Retry affected
+crafts only; never poll all plots or grant access by timeout.
+Failure keeps the affected claim fail-closed (PENDING) with diagnostics. Visual
+synchronization is post-commit and must not turn a committed claim into a leak.
 
 ## Integration and mixin policy
 

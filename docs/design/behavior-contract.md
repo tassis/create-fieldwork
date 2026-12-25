@@ -121,7 +121,7 @@ Additional invariants:
 4. Isolation ends only when the last isolator leaves that SubLevel.
 5. Internal communication is based on SubLevel identity, not distance from the isolator block.
 6. Network evaluation never scans the craft's blocks.
-7. Normal isolation registry state is reconstructed from isolator block identity
+7. Normal isolation state is reconstructed from isolator block identity
    and does not require separate permanent global data. This does not prohibit
    separate persistence for managed-controller revocation generations.
 
@@ -166,7 +166,7 @@ Schematic assistance contract:
 
 D01: restoring upstream-lost blocks/data and preserving their former isolation
 intent across crashes are optional safeguards, not V1 prerequisites. Fieldwork
-remains responsible for its own registry, initialization and refresh correctness.
+remains responsible for its own membership, verification and refresh correctness.
 Unknown/incomplete reconstruction must not be treated as an empty set; after
 trustworthy reconstruction, actual absence of all isolators means WORLD. A
 deferred journal is not implemented or claimed as verified.
@@ -251,7 +251,7 @@ This predicate supplements upstream frequency/range checks; it does not replace 
 
 ## SubLevel Isolation Registry
 
-Redstone Link evaluation must perform only constant-time ownership and registry lookups. It must never search a craft for an isolator during a network update.
+Redstone Link evaluation must perform only constant-time ownership and membership lookups. It must never search a craft for an isolator during a network update.
 
 Required model shape:
 
@@ -262,44 +262,50 @@ MinecraftServer
    └─ set of isolator positions
 ```
 
-Lifecycle state:
+Lifecycle state (verified-membership cache):
 
 ```text
-UNINITIALIZED
-INITIALIZING
-READY(isolator positions)
+ABSENT
+UNVERIFIED        → answers PENDING
+WORLD             → verified marker-free
+PRIVATE(isolator positions)
 ```
 
 Requirements:
 
-- Scope the registry to one logical server; never use one process-global static map across server instances.
+- Scope the membership cache to one logical server; never use one process-global static map across server instances.
 - Store stable SubLevel identities and block positions, not strong references to unloaded SubLevel objects.
-- Build the initial position set atomically during assembly/load before making endpoints queryable.
-- Register and unregister isolators on placement, replacement, player break, explosion, split/reassembly, unload, disassembly, and server stop.
+- Endpoints are queryable at all times; unverified membership resolves PENDING;
+  verified sets publish from cold-path scans under the membership design §4 rules.
+- Isolator placement, replacement, player break, explosion, split/reassembly,
+  unload, disassembly and server stop invalidate or repair verification state;
+  cold re-verification bounds silent paths.
 - Order load/unload callbacks per logical server, dimension and chunk before they
   mutate publication, receiver or binding indexes. Delayed off-thread work must
   not reapply an older chunk generation after a newer lifecycle event.
 - Make duplicate lifecycle events idempotent by tracking positions rather than incrementing an unchecked integer.
-- Clear registry data when its SubLevel is destroyed or unloaded.
+- Clear membership data when its SubLevel is destroyed or unloaded.
 - Reconstruct missing state from isolator block identity, never from visual block-state flags.
-- During container removal, preserve the old craft/position/controller footprint
-  and barrier. Detached serialized markers are not validated through unstable live
-  plot block state; publish removal only after the active container no longer
-  contains the UUID. Incomplete removal remains fail-closed. This does not add
-  D01 recovery of already-lost serialized data.
-- If Sable allocation throws before returning the new SubLevel to its caller,
-  discard any registered partial through Sable's normal removal API. A standalone
-  allocation may release its barrier only when removal itself returns normally and
-  the UUID index, plot slot and occupancy bit are all absent. A cleanup exception,
-  incomplete postcondition or failed outer load/assembly remains quarantined.
+- During container removal, withdraw the old craft/position/controller footprint.
+  Detached serialized markers are not validated through unstable live plot block
+  state; publish removal only after the active container no longer contains the
+  UUID. Incomplete removal remains fail-closed (PENDING). This does not add D01
+  recovery of already-lost serialized data.
+- Sable owns allocation, rollback, plot occupancy and retry. An addition
+  notification may create an unverified membership entry before allocation
+  completes. Empty content bounds without a loaded chunk holder must remain
+  PENDING, including after an interrupted load. Normal removal clears the
+  entry; a later addition of the same UUID requires fresh verification.
 
 Fail-closed lifecycle behavior:
 
-- An uninitialized or initializing SubLevel must never silently join the shared world network.
-- Before reconstruction completes, resolve affected endpoints as `PENDING`, even within the same craft. Missing, initializing and failed entries are not proof of an empty marker set.
-- Sable owns physical changes. Use actual endpoint and marker ownership, including when only an endpoint moves. Splitting is a series of native child assemblies and removals, not a separate radio transaction.
-- On a successful change in server tick T, deny new cross-boundary contributions and unauthorized control immediately. A previously legal cached value may survive the write. By the end of T+1 recompute Create then Simulated, preserving weaker reachable legal sources. Do not veto a physical edit merely to clear this cache before the write.
-- Recheck affected pending work automatically. When evidence first becomes reliable and stable at T the same deadline applies. Duplicate notifications do not postpone it. A timeout grants nothing; continued uncertainty requires local isolation and diagnostics. A failed output write is not evidence of zero power.
+- An unverified SubLevel must never silently join the shared world network.
+- Before verification completes, resolve affected endpoints as `PENDING`, even
+  within the same craft. Missing and unverified entries are not proof of an empty
+  marker set.
+- Sable owns physical changes. Use actual endpoint and marker ownership, including when only an endpoint moves. Splitting is a series of native child assemblies and removals, not a separate radio operation.
+- On a successful change in server tick T, deny new cross-boundary contributions and unauthorized control immediately. A previously legal cached value may survive the write. Recompute Create then Simulated on the post-tick loop, preserving weaker reachable legal sources; the settle is event-driven with a cadence backstop rather than a fixed T+1 deadline. Do not veto a physical edit merely to clear this cache before the write.
+- Recheck affected pending work automatically on the post-tick loop. Duplicate notifications do not postpone it. A timeout grants nothing; continued uncertainty requires local isolation (PENDING) and diagnostics. A failed output write is not evidence of zero power.
 
 ## Redstone Link Integration Boundary
 
@@ -333,13 +339,15 @@ Required properties:
 - Block entity used for SubLevel lifecycle registration
 - Derived boolean block-state property: `ACTIVE`
 - `ACTIVE=false` in the ordinary world
-- `ACTIVE=true` only when the block belongs to a `READY` assembled SubLevel with at least one registered isolator
+- `ACTIVE=true` only when the block belongs to an assembled SubLevel with a
+  verified PRIVATE membership claim (at least one registered isolator)
 
 The visual state is never authoritative:
 
-- Registry reconstruction uses block identity and position.
+- Membership reconstruction uses block identity and position.
 - Persisted `ACTIVE` values do not create isolation.
-- Assembly/load normalizes all isolator visual states from the rebuilt registry.
+- Membership publication normalizes all isolator visual states from the
+  re-derived marker set.
 - Disassembly normalizes returned world blocks to inactive.
 - Visual updates occur only when relevant lifecycle/count transitions happen, never during Redstone Link queries.
 
@@ -441,7 +449,7 @@ No gateway behavior may be partially included in V1.
 3. Flight Control direct proxy behavior unchanged.
 4. Control seats and unrelated Aeronautics controls unchanged.
 5. No wireless query scans craft blocks.
-6. No permanent global isolation registry is written; the managed-controller
+6. No permanent global isolation state is written; the managed-controller
    revocation ledger remains a separate denial-only mechanism.
 
 ## Completion Criteria

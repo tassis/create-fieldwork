@@ -11,8 +11,8 @@ higher-level authority for ownership and integration boundaries.
 Top-level packages are vertical feature areas:
 
 - `platform`: mod bootstrap, registration, commands and logical-server lifetime.
-- `isolator`: ordinary/smart block behavior, binding, lifecycle transactions and
-  authoritative craft state.
+- `isolator`: ordinary/smart block behavior, binding, the verified-membership
+  cache and authoritative craft state.
 - `controller`: endpoint routing, player sessions, lectern integration and reset.
 - `wireless`: scope policy, receiver refresh, source publication and train reads.
 - `schematic`: comparison, masking, material-list workstation and client rendering/input assistance.
@@ -25,7 +25,7 @@ generic `util`, `common` or `misc` packages; name the concrete responsibility.
 ## Required dependency boundaries
 
 - `FieldworkServerState` remains the single logical-server composition root.
-- Isolation registry/state never depends on Minecraft client code.
+- Isolation state and the membership cache never depend on Minecraft client code.
 - Binding authority remains separate from controller endpoint routing.
 - Hot pair/scope queries remain constant-time and never scan craft blocks.
 - Receiver refresh and source publication remain separate responsibilities.
@@ -54,7 +54,7 @@ generic `util`, `common` or `misc` packages; name the concrete responsibility.
 - Put blank lines between validation, state capture, mutation and publication.
 - Do not compress `try`, `catch`, rollback or retry paths onto one line.
 - Prefer early returns for failed preconditions; preserve explicit `finally`
-  ordering where transaction cleanup is part of correctness.
+  ordering where cleanup correctness depends on it.
 - Comments explain invariants and non-obvious upstream behavior, not syntax.
 
 ## Merge and split rules
@@ -63,13 +63,13 @@ generic `util`, `common` or `misc` packages; name the concrete responsibility.
   declarations may share a façade; unrelated registry values must not become a
   monolith merely to reduce file count.
 - Never merge mixins that target different upstream classes or injection points.
-- Never merge `FieldworkServerState` with transition, binding or wireless state.
+- Never merge `FieldworkServerState` with membership, binding or wireless state.
 - Never merge receiver refresh with source publication.
 - Split large classes behind their existing façade before changing callers.
 
 ## Mixin layout
 
-Mixin packages mirror feature ownership: `mixin.platform`, `mixin.isolator`,
+Mixin packages mirror feature ownership: `mixin.platform`,
 `mixin.controller.*`, `mixin.wireless` and `mixin.schematic.client`.
 
 Every relocation must update the mixin JSON fully-qualified relative name while

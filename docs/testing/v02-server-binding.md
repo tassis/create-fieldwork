@@ -4,6 +4,16 @@ Initial server gate: 2026-11-07. Final integrated server/headless recheck: 2026-
 Local worktree, version not bumped or published. This supersedes no released
 artifact and does not establish client/GUI acceptance.
 
+> **Historical evidence — pre-R1 architecture.** These runs were recorded on
+> 2026-11-07 to 2026-11-09 against the eager-transaction model of that time; the
+> transaction/barrier/token/READY/quarantine wording and assertion counts below
+> are historical and are preserved as-is. The managed-controller binding feature
+> itself is still in production main and was re-verified in R2. R1 (2026-12-25)
+> removed the transaction layer; the current sole-scope-authority model is the
+> [verified-membership design](../design/verified-membership.md), and the current
+> acceptance matrix is in the [production acceptance
+> record](redstone-link-isolator-acceptance.md).
+
 ## Final integrated recheck — 2026-11-09
 
 The current worktree passed JUnit **106**, shipping isolation, binding **177**,
