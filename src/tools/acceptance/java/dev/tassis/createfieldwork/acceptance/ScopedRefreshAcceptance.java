@@ -122,28 +122,31 @@ final class ScopedRefreshAcceptance {
     }
 
     private void fastPathFailuresAndNestedWrites() {
-        MarkerWriteFaults.arm(MarkerWriteFaults.NO_OP, extra, () -> check.accept("fast add stages index before attempted write", positions().contains(extra)));
+        // Callback-era fault semantics: HEAD faults cancel the write before any
+        // block callback runs, so the index is untouched; AFTER_WRITE faults run
+        // after the section write but before chunk onRemove/onPlace callbacks.
+        MarkerWriteFaults.arm(MarkerWriteFaults.NO_OP, extra, () -> check.accept("no-op fast add leaves the index untouched at attempted write", !positions().contains(extra)));
         try { RefreshMetrics.measure(() -> level.setBlock(extra, FieldworkContent.ISOLATOR.get().defaultBlockState(), 3)); }
         finally { MarkerWriteFaults.clear(); }
-        check.accept("no-op fast add restores actual marker index", !positions().contains(extra) && level.getBlockState(extra).isAir() && RefreshMetrics.total() == 0);
+        check.accept("no-op fast add leaves index and world untouched", !positions().contains(extra) && level.getBlockState(extra).isAir() && RefreshMetrics.total() == 0);
         MarkerWriteFaults.arm(MarkerWriteFaults.THROW, extra, () -> {});
         boolean[] thrown = {false};
         try { RefreshMetrics.measure(() -> {
             try { level.setBlock(extra, FieldworkContent.ISOLATOR.get().defaultBlockState(), 3); }
             catch (IllegalStateException expected) { thrown[0] = expected.getMessage().equals("acceptance marker write failure"); }
         }); } finally { MarkerWriteFaults.clear(); }
-        check.accept("failed fast add rolls index back without weakening privacy", thrown[0] && !positions().contains(extra) && positions().contains(marker) && RefreshMetrics.total() == 0);
+        check.accept("failed fast add leaves index and privacy intact", thrown[0] && !positions().contains(extra) && positions().contains(marker) && RefreshMetrics.total() == 0);
         level.setBlock(extra, FieldworkContent.ISOLATOR.get().defaultBlockState(), 3);
-        MarkerWriteFaults.arm(MarkerWriteFaults.NO_OP, extra, () -> check.accept("fast removal stages index before attempted write", !positions().contains(extra)));
+        MarkerWriteFaults.arm(MarkerWriteFaults.NO_OP, extra, () -> check.accept("no-op fast removal leaves the index untouched at attempted write", positions().contains(extra)));
         try { RefreshMetrics.measure(() -> level.removeBlock(extra, false)); } finally { MarkerWriteFaults.clear(); }
-        check.accept("no-op fast removal restores actual marker index", positions().contains(extra) && positions().size() == 2 && RefreshMetrics.total() == 0);
+        check.accept("no-op fast removal leaves both indexed markers untouched", positions().contains(extra) && positions().size() == 2 && RefreshMetrics.total() == 0);
         MarkerWriteFaults.arm(MarkerWriteFaults.THROW, extra, () -> {});
         thrown[0] = false;
         try { RefreshMetrics.measure(() -> {
             try { level.removeBlock(extra, false); }
             catch (IllegalStateException expected) { thrown[0] = expected.getMessage().equals("acceptance marker write failure"); }
         }); } finally { MarkerWriteFaults.clear(); }
-        check.accept("failed fast removal restores both actual markers", thrown[0] && positions().size() == 2 && RefreshMetrics.total() == 0);
+        check.accept("failed fast removal leaves both indexed markers intact", thrown[0] && positions().size() == 2 && RefreshMetrics.total() == 0);
         MarkerWriteFaults.arm(MarkerWriteFaults.AFTER_WRITE, extra, () -> level.removeBlock(marker, false));
         try { RefreshMetrics.measure(() -> level.removeBlock(extra, false)); } finally { MarkerWriteFaults.clear(); }
         check.accept("nested last-marker removal uses full synchronous boundary", positions().isEmpty() && count(level, a, false) > 0 && outside.getReceivedSignal() == 15);
@@ -151,7 +154,11 @@ final class ScopedRefreshAcceptance {
         MarkerWriteFaults.arm(MarkerWriteFaults.AFTER_WRITE, extra, () -> level.removeBlock(marker, false));
         try { RefreshMetrics.measure(() -> level.setBlock(extra, FieldworkContent.ISOLATOR.get().defaultBlockState(), 3)); }
         finally { MarkerWriteFaults.clear(); }
-        check.accept("nested marker replacement stays private with actual witness", positions().size() == 1 && positions().contains(extra) && RefreshMetrics.total() == 0 && outside.getReceivedSignal() == 7);
+        // The nested removal runs before the replacement's onPlace indexes it,
+        // so the nested last-marker boundary legitimately takes one full
+        // transaction; privacy and index convergence remain the guarantees.
+        check.accept("nested marker replacement stays private with actual witness", positions().size() == 1 && positions().contains(extra)
+            && RefreshMetrics.total() <= 1 && outside.getReceivedSignal() == 7);
         level.setBlock(marker, FieldworkContent.ISOLATOR.get().defaultBlockState(), 3); level.removeBlock(extra, false);
         level.setBlock(extra, FieldworkContent.ISOLATOR.get().defaultBlockState(), 3);
         MarkerWriteFaults.arm(MarkerWriteFaults.AFTER_WRITE, extra, () -> {

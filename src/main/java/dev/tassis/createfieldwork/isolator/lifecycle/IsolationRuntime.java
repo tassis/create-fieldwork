@@ -4,6 +4,7 @@ import dev.ryanhcode.sable.Sable;
 import dev.ryanhcode.sable.sublevel.ServerSubLevel;
 import dev.ryanhcode.sable.sublevel.SubLevel;
 import dev.tassis.createfieldwork.isolator.ordinary.IsolatorBlock;
+import dev.tassis.createfieldwork.isolator.smart.BrassIsolatorBlockEntity;
 import dev.tassis.createfieldwork.isolator.state.IsolatorBlocks;
 import dev.tassis.createfieldwork.platform.registry.FieldworkContent;
 import dev.tassis.createfieldwork.platform.FieldworkStateAccess;
@@ -36,10 +37,24 @@ public final class IsolationRuntime {
         var craft = Sable.HELPER.getContaining(level, pos);
         if (craft == null) { visual(level, pos, false); return; }
         var key = key(craft);
-        if (state.registry().snapshot(key).status() != IsolationRegistry.Status.READY) return;
-        // Chunk mutation wrapper normally handles this; onLoad is an idempotent fallback.
-        if (state.registry().snapshot(key).positions().contains(pos) == present) return;
+        var snapshot = state.registry().snapshot(key);
+        if (snapshot.status() != IsolationRegistry.Status.READY) return;
+        // Marker callbacks are the normal index maintainer outside active
+        // transitions (verified-membership §11-3); onLoad reuses the same path.
+        if (snapshot.positions().contains(pos) == present) return;
         var coordinator = state.transitions();
+        // Fast path: a distinct live marker keeps the craft private before and
+        // after this change, so the incremental stage cannot move any receiver
+        // across the WORLD boundary. Withheld transactions still block through
+        // the holder sets; brass keeps the full path because its BE load/unload
+        // and binding tracking own the lifecycle (verified-membership §11-3).
+        if (!coordinator.blocked(key, null) && !coordinator.blocked(level, pos, null) && !brassCallback(level, pos, present)
+            && snapshot.positions().stream().anyMatch(other -> !other.equals(pos)
+                && IsolatorBlocks.marker(level.getBlockState(other)))) {
+            state.registry().marker(key, pos, present);
+            state.visuals().update(level, pos);
+            return;
+        }
         coordinator.begin("marker", level, List.of(pos));
         boolean success = false;
         try {
@@ -50,6 +65,12 @@ public final class IsolationRuntime {
             coordinator.end("marker", success);
         }
         visual(level, pos, present);
+    }
+
+    /** Additions inspect the live state; removals still see their block entity during onRemove. */
+    private static boolean brassCallback(ServerLevel level, BlockPos pos, boolean present) {
+        if (present) return IsolatorBlocks.smart(level.getBlockState(pos));
+        return level.getBlockEntity(pos) instanceof BrassIsolatorBlockEntity;
     }
 
     public static void visual(ServerLevel level, BlockPos pos, boolean active) {
