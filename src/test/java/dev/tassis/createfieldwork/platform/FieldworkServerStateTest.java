@@ -28,14 +28,15 @@ class FieldworkServerStateTest {
         });
     }
 
-    @Test void unknownKnownCraftIsPrivateWithoutQueryMutation() {
+    @Test void unknownKnownCraftIsPendingWithoutQueryMutation() {
         var state = state();
         long epoch = state.visibilityEpoch();
         assertEquals(IsolationRegistry.Status.INITIALIZING, state.registry().snapshot(a).status());
-        assertEquals(Scope.privateCraft(a), state.registry().scope(a));
+        assertEquals(Scope.PENDING, state.registry().scope(a));
+        assertFalse(state.registry().contains(a));
         assertEquals(epoch, state.visibilityEpoch());
         assertThrows(IllegalStateException.class, () -> state.registry().marker(a, first, false));
-        assertEquals(Scope.privateCraft(a), state.registry().scope(a));
+        assertEquals(Scope.PENDING, state.registry().scope(a));
     }
 
     @Test void zeroOneMultipleAndDuplicateEvents() {
@@ -79,7 +80,8 @@ class FieldworkServerStateTest {
         var registry = state.registry();
         registry.publish(a, List.of());
         registry.begin(a);
-        assertEquals(Scope.privateCraft(a), registry.scope(a));
+        assertEquals(Scope.PENDING, registry.scope(a));
+        assertTrue(registry.contains(a));
         registry.fail(a);
         assertEquals(Scope.PENDING, registry.scope(a));
         assertThrows(IllegalStateException.class, () -> registry.marker(a, first, true));
@@ -95,9 +97,9 @@ class FieldworkServerStateTest {
         var otherCraft = new CraftKey(a.dimension(), UUID.randomUUID());
         one.registry().publish(a, List.of());
         assertEquals(Scope.WORLD, one.registry().scope(a));
-        assertEquals(Scope.privateCraft(a), two.registry().scope(a));
-        assertEquals(Scope.privateCraft(nether), one.registry().scope(nether));
-        assertEquals(Scope.privateCraft(otherCraft), one.registry().scope(otherCraft));
+        assertEquals(Scope.PENDING, two.registry().scope(a));
+        assertEquals(Scope.PENDING, one.registry().scope(nether));
+        assertEquals(Scope.PENDING, one.registry().scope(otherCraft));
         assertNotEquals(one.session(), two.session());
         assertEquals(0, two.visibilityEpoch());
     }
@@ -107,7 +109,7 @@ class FieldworkServerStateTest {
         one.registry().publish(a, List.of()); two.registry().publish(a, List.of());
         var staleRegistry = one.registry();
         one.registry().forget(a);
-        assertEquals(Scope.privateCraft(a), one.registry().scope(a));
+        assertEquals(Scope.PENDING, one.registry().scope(a));
         assertEquals(Scope.WORLD, two.registry().scope(a));
         one.close(); one.close();
         assertThrows(IllegalStateException.class, one::registry);

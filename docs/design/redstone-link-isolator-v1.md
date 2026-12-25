@@ -95,7 +95,7 @@ A server-owned source-visibility epoch and session stamp invalidate cache on sco
 | Any PENDING/unavailable source | Temporarily deny |
 
 - READY with zero isolators is WORLD; one or more is PRIVATE.
-- A known SubLevel not fully reconstructed is conservatively PRIVATE(CraftKey), never READY(empty).
+- A known SubLevel not fully reconstructed is PENDING, never READY(empty).
 - A transfer overlay can deny individual positions in the ordinary world without disabling all WORLD traffic.
 - Pair queries read snapshots and perform ownership/map lookups only: no block scan, registry repair or ACTIVE update.
 - Invalid private provenance never falls back to WORLD. Zero-isolator compatibility is not an excuse to introduce general upstream wireless fixes.
@@ -121,7 +121,7 @@ MinecraftServer instance
 | `isolator/state/CraftKey`, `IsolationRegistry` | Craft identity, initialization, atomic marker-set publication and teardown |
 | `wireless/scope/Scope`, `PairPolicy`, `ScopeResolver` | WORLD/PRIVATE/PENDING and pure ownership/provenance policy |
 | `wireless/train/TrainConditionQuery`, `wireless/publication/SourcePublications` | D02 visibility, epoch/session and publication windows |
-| `isolator/lifecycle/TransitionCoordinator`, `TransitionCapture`, `TransitionPostconditions` | Batch/barrier ordering, immutable pre-mutation capture and ledger validation |
+| `isolator/lifecycle/TransitionCoordinator`, `TransitionCapture`, `TransitionPostconditions`, `TransitionPublication` | Batch/barrier ordering and retry, immutable pre-mutation capture, ledger validation and candidate publication |
 | `wireless/refresh/WirelessRefresh`, `CreateReceiverRefreshPass`, `SimulatedReceiverRefreshPass` | Scoped recomputation, cleanup, update frames and one-shot permissions |
 | `controller/routing/ControllerSources` and package-private validation/index/reconciliation collaborators | Server input provenance, endpoint indexes and retained refresh obligations |
 | `controller/session/PlayerSessions` | Server-generated player session identity and transition handling |
@@ -148,6 +148,10 @@ FAILED_CLOSED describes authorization, not a guarantee that every receiver write
 - `0↔1` changes scope and refreshes. Non-boundary changes maintain set/visual consistency without changing privacy.
 - Unload/destroy clears registry state without exposing still-live stale endpoints as READY(empty).
 - Restart reconstructs saved block facts. Normal READY/count/private flags are not persisted separately.
+- A scope lookup for an active, unblocked but missing registry entry queues the
+  dimension/UUID once. Server post-tick resolves that UUID again and reconstructs
+  only a still-live, still-initializing craft. Removed UUIDs cannot nominate the
+  next occupant of a reused plot. Missing lookups do not create registry entries.
 
 ## 6. Controllers and membership
 
@@ -213,9 +217,12 @@ Do not replace the network handler, add a competing ordinary Redirect, target de
 | Load | Successful, non-null `SubLevelSerializer.fullyLoad` return |
 | Assembly | `SubLevelAssemblyHelper.assembleBlocks` |
 | Disassembly | Simulated `SimAssemblyHelper.disassembleSubLevel` |
-| Split | Whole `SubLevelHeatMapManager.split`; child assembly must not commit early |
+| Split | No split wrapper. Each native child assembly observes actual endpoint and marker movement, including stale air-only requests. |
+| Move | `moveBlocks` captures old and destination networks, including direct moves and moves inside another operation. |
+| Allocation/removal | Container return and exact UUID presence/absence, including plots without markers. |
+| Block identity | Isolator callbacks plus the chunk mutation boundary for pre-callback authorization, nested edits and transmitter publication. |
 
-ContainerReady uses the **event's container** to install observers: it fires before the Level container field is assigned. onAdded establishes INITIALIZING only. afterMove is before source clearing and cannot commit a batch. Enumerate blocks only on explicit cold paths.
+An observer sees addition before full content restoration and removal before UUID deletion. A per-block `afterMove` precedes source clearing and cannot prove a batch completed. The shared boundaries above cover these gaps. Enumerate blocks only on cold paths.
 
 Container removal preserves the complete old craft/position/controller footprint
 and barrier through withdrawal. A detached craft's marker blocks are represented
@@ -229,14 +236,16 @@ Each root owns a token, affected craft and source/destination positions. Normal 
 ### Normal transition
 
 1. Validate server context/affected sets; install overlays and mark affected craft INITIALIZING.
-2. **Before the first destructive write or neighbor callback**, recompute/drain relevant networks under pending policy to retract old contributions. Preserve legal unrelated WORLD sources. If retraction fails, do not begin destructive writes.
+2. Fence new contributions and stage controller authority before callbacks. Physical writes need not drain cached receiver power first. Explicit controller binding changes retain pre-mutation withdrawal.
 3. Execute upstream work in nested context. Add newly known destination positions/UUIDs to the overlay before they are queryable.
 4. After content transfer, build a trustworthy candidate from actual block identity on the cold path; do not publish it to ordinary queries yet.
 5. Keep the token/barrier and refresh receivers using the controlled candidate view. Drain scoped work. Ordinary queries still see pending. Callbacks can observe candidate-authorized results receiver by receiver; this is **not** simultaneous circuit-side-effect commit.
 6. Only after final refresh succeeds, install candidate snapshots and remove **this token's** overlay in a callback-free server-thread memory step. Other tokens remain.
 7. Update derived ACTIVE visuals. Log/retry visual failures without reversing authoritative marker counts/privacy. Callback-induced authoritative changes enter their own transitions.
 
-Never compute power under INITIALIZING(private) and then switch an empty craft to WORLD without final recomputation. Updating only onboard transmitters or zeroing every external receiver is also incorrect.
+Normal changes at T must settle by the end of server tick T+1. Native receiver registration can follow the write; merge the pre/post frequency footprint and include the moved Create receiver at its new position even before native registration. Final refresh is always Create before Simulated. Only previously legal cache may linger; new signals and control use current authorization.
+
+Reentrant publication or overlapping completed changes retain local holders and coalesce at post-tick. Revalidate unproven move intents before retry. Once trustworthy and stable at T, restore by T+1 without requiring another notification. A failed upstream operation or binding reset is not a completed physical edit. Keep its named quarantine and propagate upstream exceptions. Neither elapsed time nor a missing plot proves WORLD.
 
 ### Candidate-view permissions
 
@@ -246,7 +255,7 @@ The permit is consumed into an update frame. Reentrant callbacks open their own
 ordinary frames and cannot inherit candidate access. A global boolean or broadly
 inherited ThreadLocal would be unsafe.
 
-Required tests include: candidate refresh gets final values; callbacks cannot borrow permissions; refresh failure retains the token; failed BEGIN withdrawal prevents writes. No general redstone/mechanical rollback is promised.
+Required tests include: candidate refresh gets final values; callbacks cannot borrow permissions; refresh failure retains the token; binding withdrawal failure prevents unauthorized input. No general redstone/mechanical rollback is promised.
 
 ### Partial refresh failure
 
@@ -259,14 +268,14 @@ On partial failure:
 3. Claim conservative output only for successfully reconciled receivers. Already-observed mechanical effects are not undone.
 4. If a writer keeps throwing, record **authorization closed, OUTPUT_UNCONFIRMED**. Retain the barrier and identify failed targets for reconstruction/repair. Do not claim all signals are zero or mark that acceptance case passed.
 
-The same rule applies to BEGIN: unresolved output prevents destructive writes. Normal supported setters must be proven free of forbidden residual power; these boundaries do not excuse Fieldwork bugs.
+An unconfirmed output is not a reason to undo a physical move. Maintain authorization fences and retry after successful writes. Never hide a thrown upstream exception.
 
 ## 9. Scoped wireless refresh
 
 - Stable pair queries never enumerate endpoints. Enumeration belongs to lifecycle/scope/controller transitions.
 - Use endpoint snapshots and frequency buckets in affected server levels, covering old/new sides and receivers outside the craft. Remove dead entries safely outside live iteration.
 - Use audited upstream update adapters, including LinkBehaviour `newPosition`/callback semantics; do not reinvent aggregation or spread one receiver's result to another.
-- Refresh Simulated direct consumers at the same boundary; “next tick” is insufficient.
+- Refresh Simulated direct consumers after Create within the same T+1 deadline.
 - Merge dirty work, iterate snapshots and bound reentry. Failure to stabilize retains the affected barrier and output status, without freezing unrelated craft.
 
 Immutable `RefreshScope` selections use dimension → frequency set or

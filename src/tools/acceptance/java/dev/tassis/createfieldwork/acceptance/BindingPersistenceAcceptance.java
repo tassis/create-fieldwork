@@ -119,6 +119,7 @@ final class BindingPersistenceAcceptance {
             craft = container.getSubLevel(craftId);
             check.accept("stale native entries load after real revoke without recreating UUID", craft != null);
         }
+        MembershipSettle.settle(state, IsolationRuntime.key(craft));
         check.accept("production ledger retains active issued generation", ledger.permits(device, 1));
         check.accept("force-loaded craft reaches READY with all three actual markers", state.registry().snapshot(IsolationRuntime.key(craft)).status() ==
             IsolationRegistry.Status.READY && state.registry().snapshot(IsolationRuntime.key(craft)).positions().size() == 3);

@@ -16,6 +16,7 @@ import dev.ryanhcode.sable.Sable;
 import dev.ryanhcode.sable.api.SubLevelAssemblyHelper;
 import dev.ryanhcode.sable.api.sublevel.SubLevelContainer;
 import dev.ryanhcode.sable.companion.math.BoundingBox3i;
+import dev.tassis.createfieldwork.isolator.lifecycle.IsolationRuntime;
 import dev.tassis.createfieldwork.platform.registry.FieldworkContent;
 import dev.tassis.createfieldwork.platform.FieldworkStateAccess;
 import io.netty.channel.embedded.EmbeddedChannel;
@@ -234,6 +235,7 @@ final class ControllerAcceptance {
             signal("accepted WORLD movement recovers rejected private proposal", outside, 15);
             new LinkedControllerInputPacket(List.of(0), false).handle(actor);
             LinkedControllerServerHandler.tick(level);
+            MembershipSettle.settle(state, IsolationRuntime.key(craft));
 
             BlockPos lecternPos = stored.offset(2, 0, 0);
             level.setBlock(lecternPos, AllBlocks.LECTERN_CONTROLLER.getDefaultState(), 3);
@@ -271,6 +273,7 @@ final class ControllerAcceptance {
             signal("released craft no longer applies private disconnect semantics", outside, 15);
             transport.connected = true;
             level.setBlock(stored.offset(1, 0, 0), FieldworkContent.ISOLATOR.get().defaultBlockState(), 3);
+            MembershipSettle.settle(state, IsolationRuntime.key(craft));
             signal("restoring marker withdraws public lectern contribution", outside, 0);
             new LinkedControllerInputPacket(List.of(0), false, lecternPos).handle(actor);
             LinkedControllerServerHandler.tick(level);

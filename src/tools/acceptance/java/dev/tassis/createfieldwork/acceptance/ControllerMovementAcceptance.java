@@ -79,6 +79,8 @@ final class ControllerMovementAcceptance {
             actor.setItemInHand(InteractionHand.MAIN_HAND, item);
             actor.move(MoverType.SELF, new net.minecraft.world.phys.Vec3(0, -.5, 0));
             plot(listener, .5, .1, .5, true);
+            MembershipSettle.settle(state(), IsolationRuntime.key(a));
+            MembershipSettle.settle(state(), IsolationRuntime.key(b));
             press(actor); state().refresh().refresh(null);
             signal("ordinary handheld on A cannot address private A", own, 0);
             signal("same-frequency B retains independent9", other, 9);
@@ -104,6 +106,8 @@ final class ControllerMovementAcceptance {
             check.accept("accepted movement performs zero targeted controller work",
                 acceptedMove.endpointReconciliations() == 0 && acceptedMove.fullSweeps() == 0);
             check.accept("ordinary handheld fixture actually boards private craft B", dev.ryanhcode.sable.Sable.HELPER.getTrackingSubLevel(actor) == b);
+            MembershipSettle.settle(state(), IsolationRuntime.key(a));
+            MembershipSettle.settle(state(), IsolationRuntime.key(b));
             press(actor); state().refresh().refresh(null);
             signal("ordinary handheld on B cannot address private A", own, 0);
             signal("ordinary handheld on B cannot override private B", other, 9);
@@ -134,6 +138,8 @@ final class ControllerMovementAcceptance {
             // position, is NOT a position-only optimization candidate.
             level.setBlock(lecternPos, AllBlocks.LECTERN_CONTROLLER.getDefaultState(), 3);
             lectern = (LecternControllerBlockEntity) level.getBlockEntity(lecternPos); lectern.setController(item.copy());
+            MembershipSettle.settle(state(), IsolationRuntime.key(a));
+            MembershipSettle.settle(state(), IsolationRuntime.key(b));
             var beside = a.logicalPose().transformPosition(new Vector3d(stored.getX() + 2.5, stored.getY() + .1, stored.getZ() + 1.5));
             listener.teleport(beside.x, beside.y, beside.z, 0, 0); ControllerAcceptance.acknowledge(listener);
             actor.move(MoverType.SELF, new net.minecraft.world.phys.Vec3(0, -.5, 0)); listener.resetPosition();
@@ -166,6 +172,8 @@ final class ControllerMovementAcceptance {
             lectern.tryStartUsing(actor);
             check.accept("replacement session obtains real lectern authorization", lectern.isUsedBy(actor));
             var replacement = actor;
+            MembershipSettle.settle(state(), IsolationRuntime.key(a));
+            MembershipSettle.settle(state(), IsolationRuntime.key(b));
             RefreshMetrics.measure(() -> new LinkedControllerInputPacket(List.of(0), true, lecternPos).handle(replacement));
             check.accept("same-position session replacement receives a new server session", entry.getLocation().equals(samePosition)
                 && !oldSession.equals(((ControllerEndpoint) entry).fieldwork$source().session()));
@@ -224,6 +232,8 @@ final class ControllerMovementAcceptance {
         var worldSource = link(origin.offset(4, 0, 3), false); worldSource.transmit(7);
         worldReceiverPos = origin.offset(5, 0, 3); worldSimPos = origin.offset(6, 0, 3);
         worldReceiver = link(worldReceiverPos, true); worldSim = simulated(worldSimPos);
+        MembershipSettle.settle(state(), IsolationRuntime.key(a));
+        MembershipSettle.settle(state(), IsolationRuntime.key(b));
         state().refresh().refresh(null);
     }
     private void fullFrequency(String label) {

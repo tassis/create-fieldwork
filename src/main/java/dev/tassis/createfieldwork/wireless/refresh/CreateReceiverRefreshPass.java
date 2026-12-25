@@ -3,6 +3,7 @@ package dev.tassis.createfieldwork.wireless.refresh;
 import com.simibubi.create.Create;
 import com.simibubi.create.content.redstone.link.IRedstoneLinkable;
 import com.simibubi.create.content.redstone.link.LinkBehaviour;
+import com.simibubi.create.content.redstone.link.RedstoneLinkBlockEntity;
 import dev.simulated_team.simulated.content.blocks.redstone.AbstractLinkedReceiverBlockEntity;
 import dev.tassis.createfieldwork.isolator.lifecycle.TransitionCoordinator;
 import dev.tassis.createfieldwork.wireless.scope.ScopeResolver;
@@ -16,7 +17,8 @@ import java.util.Set;
 /** One Create network receiver pass; Simulated discovery is reported to the owner. */
 final class CreateReceiverRefreshPass {
     void run(ServerLevel level, RefreshScope.Selection selection,
-             TransitionCoordinator.View view, WirelessRefresh owner) {
+             TransitionCoordinator.View view, WirelessRefresh owner,
+             Set<TransitionCoordinator.Position> movedReceivers) {
         Set<IRedstoneLinkable> endpoints = Collections.newSetFromMap(new IdentityHashMap<>());
         var networks = Create.REDSTONE_LINK_NETWORK_HANDLER.networksIn(level);
         if (selection.all()) {
@@ -32,6 +34,15 @@ final class CreateReceiverRefreshPass {
             }
         }
 
+        // Receive NBT is restored before the first native addToNetwork. Use
+        // the actual new BE as an anchor without registering or ticking it.
+        for (var entry : movedReceivers) {
+            if (entry.dimension().equals(level.dimension()) && level.hasChunkAt(entry.pos())
+                && level.getBlockEntity(entry.pos()) instanceof RedstoneLinkBlockEntity link) {
+                var behaviour = link.getBehaviour(LinkBehaviour.TYPE);
+                if (behaviour != null) endpoints.add(behaviour);
+            }
+        }
         for (var endpoint : endpoints) {
             if (!endpoint.isAlive()) {
                 continue;

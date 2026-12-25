@@ -74,13 +74,17 @@ design:
 1. capture the affected craft, position, controller, and network footprint before
    upstream mutation;
 2. install craft and position barriers;
-3. withdraw or stage affected output while barriers remain active;
+3. stage controller authority and deny new unauthorized input while barriers remain active; physical edits do not require clearing old receiver cache before the write;
 4. perform the upstream mutation and validate ledger/postconditions;
 5. run final Create receiver refresh before Simulated receiver refresh;
 6. publish or forget registry state;
 7. reclassify source publications and commit visibility;
 8. release barriers only after every throwable authoritative stage succeeds.
 
+Split has no separate root. Use native reassembly and the shared move boundary.
+Completed changes and newly trustworthy ownership at T must settle by the end
+of T+1. Coalesce reentrant work without resetting deadlines. Retry affected
+footprints only; never poll all plots or grant access by timeout.
 Failure retains a named quarantine and retry footprint. Visual synchronization is
 post-commit and must not turn a committed authoritative transition into rollback.
 

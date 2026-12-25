@@ -9,7 +9,9 @@ import net.neoforged.neoforge.event.tick.ServerTickEvent;
 public final class FieldworkChunkEvents {
     private FieldworkChunkEvents() {}
     public static void started(net.neoforged.neoforge.event.server.ServerStartedEvent event) {
-        FieldworkStateAccess.get(event.getServer()).transitions().finishInitialization();
+        var state = FieldworkStateAccess.get(event.getServer());
+        state.membership().begin(event.getServer());
+        state.transitions().finishInitialization();
     }
 
     public static void loaded(ChunkEvent.Load event) {
@@ -24,8 +26,10 @@ public final class FieldworkChunkEvents {
 
     public static void tick(ServerTickEvent.Post event) {
         var state = FieldworkStateAccess.get(event.getServer());
+        state.transitions().retryPending();
         state.visuals().retry();
         state.controllers().postTick();
+        state.membership().postTick();
     }
 
     public static void changedDimension(net.neoforged.neoforge.event.entity.player.PlayerEvent.PlayerChangedDimensionEvent event) {

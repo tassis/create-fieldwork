@@ -127,6 +127,10 @@ Create-only packaged smoke uses an independent server directory and TCP port:
 ./scripts/gradle-docker.sh verifyFieldworkAcceptance -PacceptancePhase=lifecycle
 ./scripts/gradle-docker.sh verifyFieldworkAcceptance -PacceptancePhase=packed
 ./scripts/gradle-docker.sh verifyFieldworkAcceptance -PacceptancePhase=schematic
+# Tooling-only shadow reconcile (S1); the driver is deleted at S3
+./scripts/gradle-docker.sh verifyFieldworkAcceptance -PacceptancePhase=s1
+# S2-A shadow parity (S2Acceptance); the driver is deleted at S3
+./scripts/gradle-docker.sh verifyFieldworkAcceptance -PacceptancePhase=s2
 # Consecutive independent JVMs; do not reset the world between them
 ./scripts/gradle-docker.sh verifyFieldworkAcceptance -PacceptancePhase=scribing
 ./scripts/gradle-docker.sh verifyFieldworkAcceptance -PacceptancePhase=scribing-reload -PacceptanceKeepWorld
@@ -260,3 +264,10 @@ Hyphenated versions are prereleases. See [CI and release](docs/testing/github-ac
 - Code changes require `./scripts/gradle-docker.sh build`; version/build/resource-generation changes require `clean build`. Add behavior-appropriate runtime checks. Compilation alone does not establish isolation or lifecycle correctness.
 - Do not fix source problems by editing generated files in `build/`, `.gradle/`, `.docker/` or run directories.
 - Documentation-only changes need link/content checks; do not present historical runtime results as newly executed tests.
+
+## Cloned Dependency Source
+
+Read-only dependency source repositories are available under
+`.slim/clonedeps/repos/` for inspection. Do not edit these clones.
+
+- `.slim/clonedeps/repos/RCXcrafter__Absolute-Kinematics/` — `RCXcrafter/Absolute-Kinematics` at `6ee46924d31b549c62b68879831d50d04dc2de61`; exact 1.0.1 source for auditing its direct Sable allocation and joint lifecycle.

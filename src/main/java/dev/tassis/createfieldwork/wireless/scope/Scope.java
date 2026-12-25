@@ -9,7 +9,7 @@ public sealed interface Scope {
     Scope WORLD = PublicWorld.INSTANCE;
     Scope PENDING = Pending.INSTANCE;
 
-    /** Use for a confirmed private craft, including known crafts awaiting registry reconstruction. */
+    /** Only for a confirmed private craft. */
     static Scope privateCraft(CraftKey craft) {
         return new Private(craft);
     }

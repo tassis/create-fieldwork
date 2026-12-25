@@ -296,8 +296,10 @@ Requirements:
 Fail-closed lifecycle behavior:
 
 - An uninitialized or initializing SubLevel must never silently join the shared world network.
-- If a Redstone Link query occurs before reconstruction completes, temporarily resolve endpoints in that SubLevel as `PRIVATE(SubLevel identity)`.
-- This may briefly isolate a no-isolator craft during a lifecycle race, but it cannot accidentally activate external machinery.
+- Before reconstruction completes, resolve affected endpoints as `PENDING`, even within the same craft. Missing, initializing and failed entries are not proof of an empty marker set.
+- Sable owns physical changes. Use actual endpoint and marker ownership, including when only an endpoint moves. Splitting is a series of native child assemblies and removals, not a separate radio transaction.
+- On a successful change in server tick T, deny new cross-boundary contributions and unauthorized control immediately. A previously legal cached value may survive the write. By the end of T+1 recompute Create then Simulated, preserving weaker reachable legal sources. Do not veto a physical edit merely to clear this cache before the write.
+- Recheck affected pending work automatically. When evidence first becomes reliable and stable at T the same deadline applies. Duplicate notifications do not postpone it. A timeout grants nothing; continued uncertainty requires local isolation and diagnostics. A failed output write is not evidence of zero power.
 
 ## Redstone Link Integration Boundary
 

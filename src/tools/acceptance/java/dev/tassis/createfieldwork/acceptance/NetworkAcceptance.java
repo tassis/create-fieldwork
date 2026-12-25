@@ -15,6 +15,7 @@ import dev.simulated_team.simulated.content.blocks.redstone.AbstractLinkedReceiv
 import dev.simulated_team.simulated.index.SimBlocks;
 import dev.tassis.createfieldwork.isolator.ordinary.IsolatorBlock;
 import dev.tassis.createfieldwork.isolator.lifecycle.IsolationRuntime;
+import dev.tassis.createfieldwork.isolator.state.CraftKey;
 import dev.tassis.createfieldwork.platform.registry.FieldworkContent;
 import dev.tassis.createfieldwork.platform.FieldworkStateAccess;
 import dev.tassis.createfieldwork.isolator.ordinary.IsolatorBlockEntity;
@@ -70,6 +71,7 @@ final class NetworkAcceptance {
         source.transmit(15);
         var craft = SubLevelAssemblyHelper.assembleBlocks(level, origin, positions, BoundingBox3i.from(positions));
         check.accept("actual main lifecycle assembled craft", craft != null);
+        MembershipSettle.settle(state, IsolationRuntime.key(craft));
         BlockPos stored = craft.getPlot().getCenterBlock();
         var insideSource = initialized(stored);
         var inside = initialized(stored.offset(3, 0, 0));
@@ -107,10 +109,10 @@ final class NetworkAcceptance {
         signal("two-to-one stays private", outside, 7);
         check.accept("registry contains only remaining actual marker", state.registry().snapshot(IsolationRuntime.key(craft)).positions().size() == 1);
         check.accept("normal network transitions leave no failed tokens", state.transitions().failedTokens().isEmpty());
-        train(worldSource, insideSource, stored.offset(2, 0, 0));
+        train(worldSource, insideSource, stored.offset(2, 0, 0), IsolationRuntime.key(craft));
         trainEdgeCases(worldSource);
         callbacksAndFailure(craft, worldSource, insideSource, stored.offset(2, 0, 0));
-        refreshRange(worldSource, insideSource, outside, stored.offset(2, 0, 0));
+        refreshRange(worldSource, insideSource, outside, stored.offset(2, 0, 0), IsolationRuntime.key(craft));
         lateRegistration(worldSource);
         afterPublicationFault(craft, insideSource, outside, stored.offset(2, 0, 0));
     }
@@ -152,9 +154,10 @@ final class NetworkAcceptance {
         return condition;
     }
 
-    private void train(RedstoneLinkBlockEntity world, RedstoneLinkBlockEntity privateSource, BlockPos marker) {
+    private void train(RedstoneLinkBlockEntity world, RedstoneLinkBlockEntity privateSource, BlockPos marker, CraftKey key) {
         var state = FieldworkStateAccess.get(level.getServer());
         world.transmit(0); privateSource.transmit(15);
+        MembershipSettle.settle(state, key);
         // Train is intentionally not consulted by the approved public-observer contract.
         check.accept("fixed WORLD train HIGH ignores private-only", !condition(false).tickCompletion(level, null, new CompoundTag()));
         check.accept("fixed WORLD train LOW accepts private-only absence", condition(true).tickCompletion(level, null, new CompoundTag()));
@@ -162,11 +165,13 @@ final class NetworkAcceptance {
         var context = new CompoundTag();
         check.accept("train public absence is cached", !high.tickCompletion(level, null, context) && context.contains("LastChecked"));
         level.removeBlock(marker, false);
+        MembershipSettle.settle(state, key);
         check.accept("train source scope-only change invalidates absence", high.tickCompletion(level, null, context));
         check.accept("unchanged decisive train cache preserves upstream false", !high.tickCompletion(level, null, context));
         context.putUUID("FieldworkSession", UUID.randomUUID());
         check.accept("train session mismatch rechecks", high.tickCompletion(level, null, context));
         level.setBlock(marker, FieldworkContent.ISOLATOR.get().defaultBlockState(), 3);
+        MembershipSettle.settle(state, key);
         state.transitions().begin("acceptance-source-pending", level, java.util.List.of(privateSource.getBlockPos()));
         try {
             var pendingContext = new CompoundTag();
@@ -206,10 +211,10 @@ final class NetworkAcceptance {
         level.setBlock(marker, FieldworkContent.ISOLATOR.get().defaultBlockState(), 3);
         callback.callback = signal -> {};
         callback.throwOnce = true;
-        boolean prevented = false;
+        boolean receiverFailed = false;
         try { level.removeBlock(marker, false); }
-        catch (IllegalStateException expected) { prevented = expected.getMessage().equals("acceptance receiver failure"); }
-        check.accept("BEGIN withdrawal failure prevents marker write", prevented && level.getBlockState(marker).is(FieldworkContent.ISOLATOR.get()));
+        catch (IllegalStateException expected) { receiverFailed = expected.getMessage().equals("acceptance receiver failure"); }
+        check.accept("receiver failure propagates after marker write", receiverFailed && level.getBlockState(marker).isAir());
         check.accept("failed refresh retains a named transaction", state.transitions().failedTokens().size() == 1);
         long failed = state.transitions().failedTokens().iterator().next();
         check.accept("failed scope remains PENDING", ScopeResolver.at(level, source.getBlockPos(), null) == Scope.PENDING);
@@ -226,7 +231,8 @@ final class NetworkAcceptance {
         check.accept("known unrelated frequency is not globally frozen by A failure", unrelatedLow.tickCompletion(level, null, new CompoundTag()));
         check.accept("named repair verifies blocks and publishes only failed A", state.transitions().repair(failed));
         check.accept("successful named repair releases its token", !state.transitions().failedTokens().contains(failed));
-        check.accept("named repair preserves actual private marker", state.registry().scope(IsolationRuntime.key(craft)).equals(Scope.privateCraft(IsolationRuntime.key(craft))));
+        check.accept("named repair verifies actual removal", state.registry().scope(IsolationRuntime.key(craft)) == Scope.WORLD);
+        level.setBlock(marker, FieldworkContent.ISOLATOR.get().defaultBlockState(), 3);
         Create.REDSTONE_LINK_NETWORK_HANDLER.removeFromNetwork(level, callback);
         Create.REDSTONE_LINK_NETWORK_HANDLER.removeFromNetwork(level, child);
     }
@@ -250,7 +256,8 @@ final class NetworkAcceptance {
     }
 
     private void refreshRange(RedstoneLinkBlockEntity world, RedstoneLinkBlockEntity source,
-                              RedstoneLinkBlockEntity outside, BlockPos marker) {
+                              RedstoneLinkBlockEntity outside, BlockPos marker, CraftKey key) {
+        var state = FieldworkStateAccess.get(level.getServer());
         var range = com.simibubi.create.infrastructure.config.AllConfigs.server().logistics.linkRange;
         int previous = range.get();
         var middle = link(new BlockPos(20, 120, 0), true);
@@ -260,11 +267,12 @@ final class NetworkAcceptance {
             signal("cold refresh keeps only in-range WORLD7 at receiver8", outside, 7);
             signal("cold refresh gives public craft15 only to in-range receiver20", middle, 15);
             level.setBlock(marker, FieldworkContent.ISOLATOR.get().defaultBlockState(), 3);
+            MembershipSettle.settle(state, key);
             signal("private transition withdraws in-range15 without granting distant7", middle, 0);
             signal("private transition preserves still-legal WORLD7", outside, 7);
         } finally {
             range.set(previous);
-            FieldworkStateAccess.get(level.getServer()).refresh().refresh(null);
+            state.refresh().refresh(null);
         }
     }
 

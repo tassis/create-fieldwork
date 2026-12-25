@@ -1,11 +1,11 @@
 package dev.tassis.createfieldwork.isolator.lifecycle;
 
 import com.mojang.logging.LogUtils;
+import com.simibubi.create.content.redstone.link.RedstoneLinkBlock;
 import dev.ryanhcode.sable.Sable;
 import dev.ryanhcode.sable.api.sublevel.SubLevelContainer;
 import dev.ryanhcode.sable.sublevel.ServerSubLevel;
 import dev.ryanhcode.sable.sublevel.SubLevel;
-import dev.tassis.createfieldwork.platform.registry.FieldworkContent;
 import dev.tassis.createfieldwork.platform.FieldworkServerState;
 import dev.tassis.createfieldwork.isolator.state.CraftKey;
 import dev.tassis.createfieldwork.isolator.state.IsolationRegistry;
@@ -52,6 +52,7 @@ public final class TransitionCoordinator {
             Collections.newSetFromMap(new IdentityHashMap<>());
 
         final List<MarkerMove> ledger = new ArrayList<>();
+        final Set<Position> movedReceivers = new HashSet<>();
         final Map<Position, Boolean> markerIntent = new HashMap<>();
         final Map<CraftKey, Set<BlockPos>> before = new HashMap<>();
         final Set<ResourceKey<Level>> levels = new HashSet<>();
@@ -60,33 +61,80 @@ public final class TransitionCoordinator {
         boolean mutated;
         boolean unknownSources;
         boolean failed;
+        boolean retryable;
+        boolean verified;
+        boolean conflict;
+        int attempts;
 
         Transaction(long id) { this.id = id; }
+
+        void absorb(Transaction later) {
+            crafts.addAll(later.crafts);
+            positions.addAll(later.positions);
+            devices.addAll(later.devices);
+            controllerEndpoints.addAll(later.controllerEndpoints);
+            levels.addAll(later.levels);
+            unknownSources |= later.unknownSources;
+            movedReceivers.addAll(later.movedReceivers);
+            refreshScope = refreshScope.union(later.refreshScope);
+            // A verified move can be followed by another move or teardown.
+            // Keep any still-unproven ledger; never infer success from a scan.
+            if (verified) {
+                ledger.clear();
+                markerIntent.clear();
+            }
+            if (!later.verified) {
+                ledger.addAll(later.ledger);
+                later.markerIntent.forEach(markerIntent::putIfAbsent);
+            }
+            verified &= later.verified;
+        }
     }
 
     private final FieldworkServerState state;
     private final TransitionCapture capture;
     private final TransitionPostconditions postconditions;
+    private final TransitionPublication publication;
     private final Deque<Frame> stack = new ArrayDeque<>();
     private final Map<Position, Set<Long>> positions = new HashMap<>();
     private final Map<CraftKey, Set<Long>> crafts = new HashMap<>();
     private final Map<Long, Transaction> withheld = new LinkedHashMap<>();
     private final Map<Long, Transaction> initializing = new LinkedHashMap<>();
+    private final Set<CraftKey> missing = new LinkedHashSet<>();
     private long nextToken;
 
     public TransitionCoordinator(FieldworkServerState state) {
         this.state = state;
         capture = new TransitionCapture(state, this);
         postconditions = new TransitionPostconditions(state);
+        publication = new TransitionPublication(state, capture);
     }
     public boolean active() {
         state.checkThread();
         return !stack.isEmpty();
     }
 
+    public boolean ownsWrite(ServerLevel level, BlockPos pos) {
+        state.checkThread();
+        if (stack.isEmpty()) return false;
+        var tx = stack.peek().transaction;
+        return tx.unknownSources || tx.positions.contains(new Position(level.dimension(), pos));
+    }
+
     public Set<Long> failedTokens() {
         state.checkThread();
         return Set.copyOf(withheld.keySet());
+    }
+
+    /** A lookup can enqueue a missing live key, never reconstruct it on the radio path. */
+    public void missing(CraftKey key) {
+        state.checkThread();
+        missing.add(key);
+    }
+
+    public int pendingCount() {
+        state.checkThread();
+        return missing.size() + initializing.size() + withheld.size();
     }
 
     public boolean blocked(ServerLevel level, BlockPos pos, View view) {
@@ -100,11 +148,21 @@ public final class TransitionCoordinator {
     }
 
     private boolean blocked(Set<Long> holders, View view) {
-        return holders != null && holders.stream().anyMatch(id -> view == null || id != view.token);
+        return holders != null && (view == null || holders.size() != 1 || !holders.contains(view.token));
     }
 
     public void begin(String kind, ServerLevel level, Iterable<BlockPos> input) {
         begin(kind, level, input, null);
+    }
+
+    public void beginRemoval(ServerSubLevel craft) {
+        var level = craft.getLevel();
+        var key = IsolationRuntime.key(craft);
+        var markers = state.registry().snapshot(key).positions();
+        begin("remove", level, markers, null, key);
+        for (var marker : markers) {
+            expectMarkerDetached(level, marker);
+        }
     }
 
     public void beginBinding(ServerLevel level, Iterable<BlockPos> input, ControllerSources.BindingChange change) {
@@ -131,17 +189,24 @@ public final class TransitionCoordinator {
     }
 
     private void begin(String kind, ServerLevel level, Iterable<BlockPos> input, ControllerSources.BindingChange binding) {
+        begin(kind, level, input, binding, null);
+    }
+
+    private void begin(String kind, ServerLevel level, Iterable<BlockPos> input,
+                       ControllerSources.BindingChange binding, CraftKey explicitOwner) {
         state.checkThread();
 
         var copy = copy(input);
         boolean join = !stack.isEmpty() && (kind.equals("move") || kind.equals("marker")
-            || (kind.equals("assemble") && stack.peek().kind.equals("split")
-                && copy.stream().anyMatch(pos -> stack.peek().transaction.positions.contains(new Position(level.dimension(), pos)))));
+            || kind.equals("assemble") || explicitOwner != null);
         var tx = join ? stack.peek().transaction : new Transaction(++nextToken);
         tx.unknownSources |= kind.equals("load");
 
         try {
-            capture(tx, level, copy); // BEFORE touch/registry.begin and any upstream callback/write
+            if (explicitOwner != null) {
+                touch(tx, explicitOwner); // Empty plots have no position from which to infer ownership.
+            }
+            capture(tx, level, copy);
             for (var pos : copy) {
                 position(tx, level, pos);
             }
@@ -153,7 +218,9 @@ public final class TransitionCoordinator {
             tx.refreshScope = tx.refreshScope.union(stageControllers(tx, null));
 
             state.invalidateVisibility();
-            if (!join) {
+            // Physical edits need an authorization fence, not a successful
+            // receiver callback before the write. Binding changes revoke input.
+            if (!join && (binding != null || kind.equals("binding"))) {
                 state.refresh().refresh(null, tx.refreshScope);
             }
 
@@ -260,7 +327,6 @@ public final class TransitionCoordinator {
         captureControllers(tx);
         tx.refreshScope = tx.refreshScope.union(stageControllers(tx, null));
         state.invalidateVisibility();
-        state.refresh().refresh(null, tx.refreshScope);
         beginRegistry(tx);
     }
 
@@ -274,12 +340,15 @@ public final class TransitionCoordinator {
         captureControllers(tx);
         tx.refreshScope = tx.refreshScope.union(stageControllers(tx, null));
         state.invalidateVisibility(); // same-root expansion must invalidate decisive train cache too
-        state.refresh().refresh(null, tx.refreshScope);
         beginRegistry(tx);
     }
 
     public void markerMove(ServerLevel source, BlockPos from, ServerLevel destination, BlockPos to) {
-        if (IsolatorBlocks.marker(source.getBlockState(from))) {
+        var block = source.getBlockState(from);
+        if (block.getBlock() instanceof RedstoneLinkBlock && block.getValue(RedstoneLinkBlock.RECEIVER)) {
+            stack.peek().transaction.movedReceivers.add(new Position(destination.dimension(), to));
+        }
+        if (IsolatorBlocks.marker(block)) {
             stack.peek().transaction.ledger.add(new MarkerMove(new Position(source.dimension(), from), new Position(destination.dimension(), to)));
             expectMarker(source, from, false);
             expectMarker(destination, to, true);
@@ -305,6 +374,7 @@ public final class TransitionCoordinator {
             return;
         }
 
+        tx.retryable = !tx.failed && !kind.equals("binding");
         // Sable force-loaded plots may deserialize inside ServerLevel's constructor,
         // before MinecraftServer installs that level in its map. Retain all barriers
         // and finish the real load after level registration, never publish empty.
@@ -319,13 +389,18 @@ public final class TransitionCoordinator {
                 fail(tx, null);
                 return;
             }
+            tx.verified = true;
+            if (tx.conflict || state.refresh().inProgress()) {
+                defer(tx);
+                return;
+            }
             visuals = publish(tx);
         } catch (RuntimeException | Error error) {
             fail(tx, error);
             throw error;
         }
 
-        synchronizeVisuals(visuals); // never feed post-commit visual errors back into fail(tx)
+        if (visuals != null) synchronizeVisuals(visuals);
     }
 
     public void finishInitialization() {
@@ -341,6 +416,7 @@ public final class TransitionCoordinator {
                     initializing.remove(tx.id);
                     continue;
                 }
+                tx.verified = true;
                 visuals = publish(tx);
                 initializing.remove(tx.id);
             } catch (RuntimeException | Error error) {
@@ -348,15 +424,15 @@ public final class TransitionCoordinator {
                 initializing.remove(tx.id);
                 throw error;
             }
-            synchronizeVisuals(visuals);
+            if (visuals != null) synchronizeVisuals(visuals);
         }
     }
 
     private void position(Transaction tx, ServerLevel level, BlockPos pos) {
         Position key = new Position(level.dimension(), pos);
         Set<Long> holders = positions.computeIfAbsent(key, ignored -> new HashSet<>());
-        if (holders.stream().anyMatch(id -> id != tx.id)) {
-            tx.failed = true;
+        if (!holders.isEmpty() && (holders.size() != 1 || !holders.contains(tx.id))) {
+            tx.conflict = true;
         }
         holders.add(tx.id);
         tx.positions.add(key);
@@ -381,8 +457,8 @@ public final class TransitionCoordinator {
     void touch(Transaction tx, CraftKey key) {
         tx.levels.add(key.dimension());
         var holders = crafts.computeIfAbsent(key, ignored -> new HashSet<>());
-        if (holders.stream().anyMatch(id -> id != tx.id)) {
-            tx.failed = true;
+        if (!holders.isEmpty() && (holders.size() != 1 || !holders.contains(tx.id))) {
+            tx.conflict = true;
         }
         holders.add(tx.id);
         if (tx.crafts.add(key)) {
@@ -429,66 +505,30 @@ public final class TransitionCoordinator {
             fail(tx, error);
             return false;
         }
+        if (visuals == null) return false;
         synchronizeVisuals(visuals);
         return true;
     }
 
     private Set<Position> publish(Transaction tx) {
-        var candidate = new HashMap<CraftKey, Set<BlockPos>>();
+        var permit = new View(tx.id, Map.of());
+        for (var position : tx.positions) {
+            if (blocked(positions.get(position), permit)) {
+                defer(tx);
+                return null;
+            }
+        }
         for (var key : tx.crafts) {
-            if (blocked(key, new View(tx.id, Map.of()))) {
-                throw new IllegalStateException("Overlapping transaction remains blocked");
-            }
-            var level = state.server().getLevel(key.dimension());
-            var craft = level == null ? null : SubLevelContainer.getContainer(level).getSubLevel(key.id());
-            if (craft instanceof ServerSubLevel loaded && !craft.isRemoved()) {
-                for (var chunk : loaded.getPlot().getLoadedChunks()) {
-                    state.publications().trackChunk(level, chunk.getChunk());
-                    state.refresh().trackChunk(level, chunk.getChunk());
-                }
-                candidate.put(key, IsolationRuntime.markers(loaded));
+            if (blocked(key, permit)) {
+                defer(tx);
+                return null;
             }
         }
-
-        Set<Position> mutableUpdates = new HashSet<>(tx.positions);
-        candidate.forEach((key, markers) -> markers.forEach(pos -> mutableUpdates.add(new Position(key.dimension(), pos))));
-        Set<Position> updates = Set.copyOf(mutableUpdates);
-
-        var bindingCandidate = state.bindings().candidate(candidate, tx.positions);
-        tx.devices.addAll(bindingCandidate.changedDevices());
-        captureControllers(tx);
-        var view = new View(tx.id, candidate, bindingCandidate.grants());
-
-        // New endpoints/keys may appear after move/load or old keys disappear;
-        // retain the pre-write union and add the post-reconstruction footprint.
-        tx.refreshScope = tx.refreshScope.union(state.refresh().affected(tx.levels, tx.crafts, tx.positions));
-        if (tx.unknownSources) {
-            for (var dimension : tx.levels) {
-                tx.refreshScope = tx.refreshScope.union(RefreshScope.level(dimension));
-            }
+        var updates = publication.commit(tx);
+        if (updates == null) {
+            defer(tx);
+            return null;
         }
-        tx.refreshScope = tx.refreshScope.union(stageControllers(tx, view));
-
-        long epoch = state.visibilityEpoch();
-        state.refresh().refresh(view, tx.refreshScope);
-        if (state.visibilityEpoch() != epoch) {
-            throw new IllegalStateException("Authoritative state changed during final refresh");
-        }
-
-        for (var key : tx.crafts) {
-            if (candidate.containsKey(key)) {
-                state.registry().publish(key, candidate.get(key));
-            } else {
-                state.registry().forget(key);
-            }
-        }
-
-        // This is the last throwable authoritative stage. Prepare the final
-        // publication classification while all position/craft barriers remain
-        // indexed; a failure can still safely retain the complete quarantine.
-        state.publications().reclassify(view);
-        state.publicationCommitted();
-
         release(tx);
         return updates;
     }
@@ -499,6 +539,80 @@ public final class TransitionCoordinator {
             if (level != null) {
                 state.visuals().update(level, pos.pos);
             }
+        }
+    }
+
+    private void defer(Transaction tx) {
+        withheld.put(tx.id, tx);
+        if (tx.attempts == 0) {
+            LogUtils.getLogger().warn("Fieldwork pending {} crafts={} output unconfirmed", tx.id, tx.crafts);
+        }
+    }
+
+    /** Only completed upstream operations qualify. Recheck the original move evidence
+     * before publishing; elapsed time never establishes ownership. */
+    public void retryPending() {
+        state.checkThread();
+        if (active()) return;
+        for (var key : Set.copyOf(missing)) {
+            var level = state.server().getLevel(key.dimension());
+            if (level == null) continue;
+            missing.remove(key);
+            var craft = SubLevelContainer.getContainer(level).getSubLevel(key.id());
+            if (craft == null || craft.isRemoved() || blocked(key, null)
+                || state.registry().snapshot(key).status() != IsolationRegistry.Status.INITIALIZING) continue;
+            begin("reconstruct", level, List.of(), null, key);
+            end("reconstruct", true);
+        }
+        if (withheld.isEmpty()) return;
+        for (var tx : withheld.values().stream().sorted(Comparator.comparingLong(item -> item.id)).toList()) {
+            if (!tx.retryable || !withheld.containsKey(tx.id)) continue;
+            tx.attempts++;
+            Set<Position> visuals;
+            try {
+                mergePending(tx);
+                if (!validLedger(tx)) {
+                    if (tx.attempts % 200 == 0) {
+                        LogUtils.getLogger().warn("Fieldwork pending {} attempts={} crafts={} unverified moves={}",
+                            tx.id, tx.attempts, tx.crafts, tx.ledger);
+                    }
+                    continue;
+                }
+                tx.verified = true;
+                visuals = publish(tx);
+            } catch (RuntimeException error) {
+                if (tx.attempts == 1 || tx.attempts % 200 == 0) {
+                    LogUtils.getLogger().error("Fieldwork retry {} output unconfirmed", tx.id, error);
+                }
+                continue;
+            }
+            if (visuals != null) synchronizeVisuals(visuals);
+        }
+    }
+
+    private void mergePending(Transaction tx) {
+        var related = new TreeSet<Long>();
+        var queue = new ArrayDeque<Transaction>();
+        queue.add(tx);
+        while (!queue.isEmpty()) {
+            var current = queue.remove();
+            for (var key : current.crafts) collectPending(crafts.get(key), related, queue);
+            for (var pos : current.positions) collectPending(positions.get(pos), related, queue);
+        }
+        for (long id : related) {
+            var other = withheld.get(id);
+            if (id <= tx.id || other == null || !other.retryable) continue;
+            for (var key : other.crafts) crafts.get(key).add(tx.id);
+            for (var pos : other.positions) positions.get(pos).add(tx.id);
+            tx.absorb(other);
+            release(other);
+        }
+    }
+
+    private void collectPending(Set<Long> holders, Set<Long> related, Deque<Transaction> queue) {
+        for (var id : holders) {
+            var tx = withheld.get(id);
+            if (tx != null && tx.retryable && related.add(id)) queue.add(tx);
         }
     }
 
@@ -562,6 +676,7 @@ public final class TransitionCoordinator {
         stack.clear();
         withheld.clear();
         initializing.clear();
+        missing.clear();
     }
 
     public static List<BlockPos> copy(Iterable<BlockPos> input) {

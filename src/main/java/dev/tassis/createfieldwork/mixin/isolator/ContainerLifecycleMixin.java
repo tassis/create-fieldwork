@@ -8,7 +8,6 @@ import dev.ryanhcode.sable.companion.math.Pose3d;
 import dev.ryanhcode.sable.sublevel.SubLevel;
 import dev.ryanhcode.sable.sublevel.ServerSubLevel;
 import dev.ryanhcode.sable.sublevel.storage.SubLevelRemovalReason;
-import dev.tassis.createfieldwork.isolator.lifecycle.IsolationRuntime;
 import dev.tassis.createfieldwork.platform.FieldworkStateAccess;
 import net.minecraft.server.level.ServerLevel;
 import org.spongepowered.asm.mixin.Mixin;
@@ -138,9 +137,7 @@ public abstract class ContainerLifecycleMixin {
             upstream.call(x, z, reason); return;
         }
         var coordinator = FieldworkStateAccess.get(level.getServer()).transitions();
-        var markers = IsolationRuntime.markers(loaded);
-        coordinator.begin("remove", level, markers);
-        for (var marker : markers) coordinator.expectMarkerDetached(level, marker);
+        coordinator.beginRemoval(loaded);
         boolean success = false;
         try {
             coordinator.mutating();

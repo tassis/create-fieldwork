@@ -1,6 +1,7 @@
 package dev.tassis.createfieldwork.platform;
 
 import dev.tassis.createfieldwork.isolator.state.IsolationRegistry;
+import dev.tassis.createfieldwork.isolator.state.VerifiedMembership;
 import dev.tassis.createfieldwork.isolator.lifecycle.TransitionCoordinator;
 import dev.tassis.createfieldwork.wireless.refresh.WirelessRefresh;
 import dev.tassis.createfieldwork.wireless.train.TrainConditionQuery;
@@ -28,6 +29,7 @@ public final class FieldworkServerState {
     private VisualUpdates visuals;
     private BindingRevocations bindingRevocations;
     private BindingAuthority bindings;
+    private VerifiedMembership membership;
     private final ChunkEventOrder chunkEvents = new ChunkEventOrder();
     private final UUID session = UUID.randomUUID();
     private final IsolationRegistry registry;
@@ -64,6 +66,15 @@ public final class FieldworkServerState {
     public IsolationRegistry registry() {
         checkThread();
         return registry;
+    }
+
+    /** Lazy verified-membership cache (docs/design/verified-membership.md §5); since the S2-B flip it answers ScopeResolver.craft() once begun. */
+    public VerifiedMembership membership() {
+        checkThread();
+        if (membership == null) {
+            membership = new VerifiedMembership(this);
+        }
+        return membership;
     }
 
     public UUID session() {
@@ -182,6 +193,9 @@ public final class FieldworkServerState {
         }
         chunkEvents.clear();
         registry.clear();
+        if (membership != null) {
+            membership.clear();
+        }
         if (transitions != null) {
             transitions.clear();
         }

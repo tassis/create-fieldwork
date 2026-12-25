@@ -43,7 +43,7 @@ public abstract class MarkerMutationMixin {
         if ((!IsolatorBlocks.marker(previous) && !IsolatorBlocks.marker(next)) || previous.getBlock() == next.getBlock()) return upstream.call(pos, next, moved);
         var state = FieldworkStateAccess.get(level.getServer());
         var owner = Sable.HELPER.getContaining(level, pos);
-        if (state.transitions().active() || owner == null) return upstream.call(pos, next, moved);
+        if (owner == null || state.transitions().ownsWrite(level, pos)) return upstream.call(pos, next, moved);
         var coordinator = state.transitions();
         var key = IsolationRuntime.key(owner);
         var snapshot = state.registry().snapshot(key);

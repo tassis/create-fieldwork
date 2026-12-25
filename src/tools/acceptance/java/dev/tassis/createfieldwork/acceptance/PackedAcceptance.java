@@ -75,6 +75,7 @@ final class PackedAcceptance {
         }
         source = (RedstoneLinkBlockEntity) level.getBlockEntity(stored); source.tick(); source.transmit(15);
         check.accept("packed publication resolves without lingering unknown WORLD flag", !state.publications().pendingWorld());
+        MembershipSettle.settle(state, IsolationRuntime.key(loaded));
         check.accept("WORLD train HIGH obeys actual registered packed source scope isolated=" + isolated,
             condition(false).tickCompletion(level, null, new CompoundTag()) == !isolated);
         container.removeSubLevel(loaded, SubLevelRemovalReason.REMOVED);

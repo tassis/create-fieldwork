@@ -34,8 +34,13 @@ public final class AcceptanceSuite {
     private boolean finished;
     private boolean coreDone;
     private RestartAcceptance restart;
+    private RadioMoveAcceptance radio;
+    private OwnershipAcceptance ownership;
     private BindingPersistenceAcceptance bindingPersistence;
     private ScribingTableAcceptance scribing;
+    private S0ProbeAcceptance s0;
+    private S1Acceptance s1;
+    private S2Acceptance s2;
     private final List<Map<String, Object>> assertions = new ArrayList<>();
     private final String phase = System.getProperty("fieldwork.acceptance.phase", "core");
 
@@ -47,10 +52,17 @@ public final class AcceptanceSuite {
 
     private void started(ServerStartedEvent event) {
         server = event.getServer();
+        if (phase.equals("split")) {
+            radio = new RadioMoveAcceptance(server.overworld(), this::check);
+            ownership = new OwnershipAcceptance(server.overworld(), this::check);
+        }
         if (phase.equals("seed") || phase.equals("reload")) restart = new RestartAcceptance(server.overworld(), this::check, phase);
         if (phase.equals("binding-seed") || phase.equals("binding-reload")) bindingPersistence = new BindingPersistenceAcceptance(server.overworld(), this::check, phase);
         if (phase.equals("scribing") || phase.equals("scribing-reload"))
             scribing = new ScribingTableAcceptance(server.overworld(), this::check, phase.equals("scribing-reload"));
+        if (phase.equals("s0")) s0 = new S0ProbeAcceptance(server.overworld(), this::check);
+        if (phase.equals("s1")) s1 = new S1Acceptance(server.overworld(), this::check);
+        if (phase.equals("s2")) s2 = new S2Acceptance(server.overworld(), this::check);
     }
 
     private void tick(ServerTickEvent.Post event) {
@@ -61,12 +73,23 @@ public final class AcceptanceSuite {
             if (restart != null && !restart.tick(ticks)) return;
             if (bindingPersistence != null && !bindingPersistence.tick(ticks)) return;
             if (scribing != null && !scribing.tick(ticks)) return;
+            if (s0 != null && !s0.tick(ticks)) return;
+            if (s1 != null && !s1.tick(ticks)) return;
+            if (s2 != null && !s2.tick(ticks)) return;
             if (phase.equals("network")) {
                 new NetworkAcceptance(server.overworld(), this::check).run();
                 new ControllerAcceptance(server.overworld(), this::check).run();
                 new DualMarkerAcceptance(server.overworld(), this::check).run();
             }
             if (phase.equals("lifecycle")) new LifecycleAcceptance(server.overworld(), this::check).run();
+            if (radio != null) {
+                if (ticks == 20) new SplitAcceptance(server.overworld(), this::check).run();
+                if (ticks < 60) {
+                    radio.tick(ticks);
+                    return;
+                }
+                if (!ownership.tick(ticks)) return;
+            }
             if (phase.equals("packed")) new PackedAcceptance(server.overworld(), this::check).run();
             if (phase.equals("refresh")) new ScopedRefreshAcceptance(server.overworld(), this::check).run();
             if (phase.equals("movement")) new ControllerMovementAcceptance(server.overworld(), this::check).run();
@@ -103,14 +126,14 @@ public final class AcceptanceSuite {
         check("same server owns stable state instance", state == FieldworkStateAccess.get(server));
         var key = new CraftKey(Level.OVERWORLD, UUID.randomUUID());
         long before = state.visibilityEpoch();
-        check("missing known craft is initially private", state.registry().scope(key).equals(Scope.privateCraft(key)));
+        check("missing known craft is pending", state.registry().scope(key) == Scope.PENDING);
         state.registry().publish(key, List.of(BlockPos.ZERO));
         check("published marker set remains private", state.registry().scope(key).equals(Scope.privateCraft(key)));
         state.registry().marker(key, BlockPos.ZERO, false);
         check("last marker removal releases public scope", state.registry().scope(key) == Scope.WORLD);
         check("visibility epoch tracks changes", state.visibilityEpoch() == before + 2);
         state.registry().forget(key);
-        check("forget does not leave public scope for stale key", state.registry().scope(key).equals(Scope.privateCraft(key)));
+        check("forgotten key remains pending", state.registry().scope(key) == Scope.PENDING);
     }
 
     private void stopped(ServerStoppedEvent event) {

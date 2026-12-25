@@ -22,7 +22,14 @@ run-fieldwork-ponder-base/
 run-fieldwork-ponder-integrated/
 __pycache__/
 
+# Local artwork export bundles; keep source images and models instead.
+/art/**/*.zip
+
 # BEGIN oh-my-opencode-slim worktrees
 .slim/worktrees/
 .slim/worktrees.json
 # END oh-my-opencode-slim worktrees
+
+# BEGIN oh-my-opencode-slim clonedeps
+.slim/clonedeps/repos/
+# END oh-my-opencode-slim clonedeps

@@ -56,6 +56,8 @@ final class BindingAcceptance {
         var a = craft(origin); var b = craft(origin.east(24));
         UUID bId = b.getUniqueId();
         var stored = a.getPlot().getCenterBlock();
+        MembershipSettle.settle(state, IsolationRuntime.key(a));
+        MembershipSettle.settle(state, IsolationRuntime.key(b));
         var smart = (BrassIsolatorBlockEntity) level.getBlockEntity(stored.east());
         var inside = (RedstoneLinkBlockEntity) level.getBlockEntity(stored.east(2)); inside.tick();
         var other = (RedstoneLinkBlockEntity) level.getBlockEntity(b.getPlot().getCenterBlock().east(2)); other.tick();
@@ -82,6 +84,7 @@ final class BindingAcceptance {
             var id = ControllerDevice.read(controller);
             check.accept("native crouch use-first binds actual server-held device", id != null);
             check.accept("smart BE owns device grant and real UUID stamp", smart.grants().containsKey(id) && a.getUniqueId().equals(smart.instanceStamp()));
+            MembershipSettle.settle(state, IsolationRuntime.key(a));
             check.accept("server loaded authority resolves valid A", IsolationRuntime.key(a).equals(state.bindings().target(id, level)));
             actor.setShiftKeyDown(false);
             input(actor, true);
@@ -95,6 +98,7 @@ final class BindingAcceptance {
             useBlock(actor, smart.getBlockPos(), InteractionHand.OFF_HAND); actor.setShiftKeyDown(false);
             var offhandId = ControllerDevice.read(offhandController);
             check.accept("actual offhand use-first binds its own device ID", offhandId != null && !id.equals(offhandId));
+            MembershipSettle.settle(state, IsolationRuntime.key(a));
             input(actor, true); signal("native offhand packet controls authorized A", inside, 15); signal("offhand managed packet stays off WORLD", world, 0);
             input(actor, false); signal("offhand release withdraws A", inside, 0);
             input(actor, true); actor.setShiftKeyDown(true); actor.setXRot(-90);
@@ -329,6 +333,7 @@ final class BindingAcceptance {
             actor.setShiftKeyDown(true); useBlock(actor, smart.getBlockPos()); actor.setShiftKeyDown(false);
             var secondId = ControllerDevice.read(secondDevice);
             check.accept("same craft can authorize a second distinct controller", secondId != null && !id.equals(secondId) && smart.grants().containsKey(id) && smart.grants().containsKey(secondId));
+            MembershipSettle.settle(state, IsolationRuntime.key(a));
             input(actor, true); signal("second authorized device controls A", inside, 15);
             actor.setItemInHand(InteractionHand.MAIN_HAND, controller);
             RefreshMetrics.measure(() -> input(actor, true));
@@ -337,9 +342,12 @@ final class BindingAcceptance {
             input(actor, false);
             var secondEntry = stored.east(3);
             level.setBlock(secondEntry, FieldworkContent.BRASS_ISOLATOR.get().defaultBlockState(), 3);
+            MembershipSettle.settle(state, IsolationRuntime.key(a));
             actor.setShiftKeyDown(true); useBlock(actor, secondEntry); actor.setShiftKeyDown(false);
+            MembershipSettle.settle(state, IsolationRuntime.key(a));
             input(actor, true); signal("second loaded same-craft entry is valid", inside, 15);
             level.removeBlock(secondEntry, false);
+            MembershipSettle.settle(state, IsolationRuntime.key(a));
             signal("removing one entry preserves another valid same-craft grant", inside, 15);
             check.accept("one remaining smart entry retains Simulated15", simulated.receivedSignal == 15);
 
@@ -364,6 +372,7 @@ final class BindingAcceptance {
             holding.loadHoldingSubLevel(holding.getHoldingSubLevel(aId));
             a = (ServerSubLevel) container.getSubLevel(aId);
             b = (ServerSubLevel) container.getSubLevel(bId);
+            MembershipSettle.settle(state, IsolationRuntime.key(a));
             check.accept("B UUID remains loaded independently of A lifecycle", b != null);
             check.accept("B current plot ownership still matches B", dev.ryanhcode.sable.Sable.HELPER.getContaining(level, b.getPlot().getCenterBlock()) == b);
             other = (RedstoneLinkBlockEntity) level.getBlockEntity(b.getPlot().getCenterBlock().east(2)); other.tick();
@@ -422,6 +431,7 @@ final class BindingAcceptance {
             // Restore the saved entry, then truly unload it before the real air revoke.
             level.setBlock(stored.east(), FieldworkContent.BRASS_ISOLATOR.get().defaultBlockState(), 3);
             ((BrassIsolatorBlockEntity) level.getBlockEntity(stored.east())).loadWithComponents(saved.copy(), level.registryAccess());
+            MembershipSettle.settle(state, IsolationRuntime.key(a));
             input(actor, false); input(actor, true); signal("restored persisted grant can authorize fresh input", inside, 15);
             holding.moveToUnloaded(a, new net.minecraft.world.level.ChunkPos(origin));
             check.accept("explicit-unbind fixture really has unloaded old entries", container.getSubLevel(aId) == null);
@@ -430,6 +440,7 @@ final class BindingAcceptance {
             check.accept("B is available while old A grants remain in native holding storage", b != null && container.getSubLevel(aId) == null);
             otherSmart = (BrassIsolatorBlockEntity) level.getBlockEntity(b.getPlot().getCenterBlock().east());
             other = (RedstoneLinkBlockEntity) level.getBlockEntity(b.getPlot().getCenterBlock().east(2)); other.tick();
+            MembershipSettle.settle(state, IsolationRuntime.key(b));
 
             // Native crouch-air keeps Create's channel menu and bound identity.
             actor.setShiftKeyDown(true); actor.setXRot(-90); actor.setYRot(0);
@@ -459,9 +470,11 @@ final class BindingAcceptance {
             useBlock(actor, otherSmart.getBlockPos()); actor.setShiftKeyDown(false);
             var reboundId = ControllerDevice.read(actor.getMainHandItem());
             check.accept("explicitly unbound controller can bind B with fresh identity", reboundId != null && !id.equals(reboundId));
+            MembershipSettle.settle(state, IsolationRuntime.key(b));
             input(actor, true); signal("fresh B binding controls B", other, 15);
             holding.loadHoldingSubLevel(holding.getHoldingSubLevel(aId));
             var reloadedA = (RedstoneLinkBlockEntity) level.getBlockEntity(stored.east(2)); reloadedA.tick();
+            MembershipSettle.settle(state, IsolationRuntime.key(a));
             check.accept("stale A list cannot revive revoked old ID after B rebind", state.bindings().target(id, level) == null && state.bindingRevocations().revoked(id));
             signal("old A remains unpowered after stale list loads", reloadedA, 0);
             signal("loading stale A does not redirect B binding", other, 15);

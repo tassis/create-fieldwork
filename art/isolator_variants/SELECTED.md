@@ -10,7 +10,10 @@ Owner selected the **gray-rim version** after comparing the wood-rim alternative
   active top textures retained. Only side/bottom outer two-pixel rims differ.
 
 [Comparison](rim/comparison.png) · [Andesite net](rim/andesite/preview.png) ·
-[Brass net](rim/brass/preview.png) · [Selected ZIP](rim/isolator_variants.zip)
+[Brass net](rim/brass/preview.png)
+
+Redundant ZIP export bundles were removed; the individual source images and
+previews remain in this directory.
 
 Unused instrument, casing and wood-rim drafts/previews/ZIPs were removed at the
 owner's request on 2026-11-08. Only the selected rim pair is retained here.

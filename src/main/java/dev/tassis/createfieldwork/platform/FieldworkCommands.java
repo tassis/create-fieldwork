@@ -12,7 +12,8 @@ public final class FieldworkCommands {
         event.getDispatcher().register(Commands.literal("fieldwork").requires(source -> source.hasPermission(2))
             .then(Commands.literal("status").executes(context -> {
                 var state = FieldworkStateAccess.get(context.getSource().getServer());
-                context.getSource().sendSuccess(() -> Component.literal("Fieldwork withheld transactions: " + state.transitions().failedTokens()), false);
+                context.getSource().sendSuccess(() -> Component.literal("Fieldwork pending: " + state.transitions().pendingCount()
+                    + "; withheld transactions: " + state.transitions().failedTokens()), false);
                 return 1;
             }))
             .then(Commands.literal("repair").then(Commands.argument("token", LongArgumentType.longArg(1)).executes(context -> {

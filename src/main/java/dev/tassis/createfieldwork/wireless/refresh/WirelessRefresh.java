@@ -25,6 +25,12 @@ import java.util.Map;
 
 /** Cold-path endpoint refresh; final-view permission is consumed by one exact upstream entry call. */
 public final class WirelessRefresh {
+    /** Only Fieldwork's pass budget, never an exception from an upstream receiver. */
+    public static final class Unstable extends IllegalStateException {
+        private Unstable() {
+            super("Fieldwork refresh did not stabilize after 8 passes");
+        }
+    }
     private record Permit(Object endpoint, TransitionCoordinator.View view) {}
     private record Frame(TransitionCoordinator.View view, boolean targeted) {}
     private final FieldworkServerState state;
@@ -69,6 +75,11 @@ public final class WirelessRefresh {
     public boolean targeted() {
         state.checkThread();
         return !calls.isEmpty() && calls.peek().targeted;
+    }
+
+    public boolean inProgress() {
+        state.checkThread();
+        return refreshing;
     }
 
     public void remember(AbstractLinkedReceiverBlockEntity receiver) {
@@ -132,6 +143,11 @@ public final class WirelessRefresh {
     }
 
     public void refresh(TransitionCoordinator.View view, RefreshScope scope) {
+        refresh(view, scope, Set.of());
+    }
+
+    public void refresh(TransitionCoordinator.View view, RefreshScope scope,
+                        Set<TransitionCoordinator.Position> movedReceivers) {
         state.checkThread();
 
         if (refreshing) {
@@ -164,7 +180,7 @@ public final class WirelessRefresh {
                         continue;
                     }
                     var selection = selected.getValue();
-                    createPass.run(level, selection, view, this);
+                    createPass.run(level, selection, view, this, movedReceivers);
                     simulatedPass.run(
                         level,
                         simulatedPositions.get(level.dimension()),
@@ -179,7 +195,7 @@ public final class WirelessRefresh {
                 }
             }
 
-            throw new IllegalStateException("Fieldwork refresh did not stabilize after 8 passes");
+            throw new Unstable();
         } finally {
             refreshing = false;
             permit = null;

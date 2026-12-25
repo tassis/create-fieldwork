@@ -2,7 +2,350 @@
 
 ## Status and evidence boundary
 
-Recorded through 2026-11-22. Production main implements server-owned state/registry, the actual isolator/BE and recipe, Create/Simulated filters, lifecycle/mutation barriers, per-receiver scoped refresh, two-tier controller routing with event-driven reconciliation, fixed-WORLD train conditions, source-publication cache handling, the development scribing-table slice and client Ponder teaching below.
+Recorded through 2026-12-24. Production main implements server-owned state/registry, the actual isolator/BE and recipe, Create/Simulated filters, lifecycle/mutation barriers, per-receiver scoped refresh, two-tier controller routing with event-driven reconciliation, fixed-WORLD train conditions, source-publication cache handling, the development scribing-table slice and client Ponder teaching below. The 2026-12-24 verified-membership S1 and S2-A shadow stages run the lazy cache beside the eager registry; S2-B then flips `ScopeResolver.craft()` onto the cache with the full acceptance matrix green (sections below). S1 is tooling-only and S2-A is shadow-only; the eager wraps remain authoritative outside the flipped query path until S3.
+
+### Verified-membership S1 shadow reconcile — 2026-12-24
+
+Tooling-only stage S1 of the lazy [verified-membership
+model](../design/verified-membership.md) §10: the shadow `S1Verifier`
+verified-membership cache ran beside the unchanged eager registry through the
+lifecycle matrix while every tick sampled and diffed both sides' scope
+answers. Production main, the eager registry and the shipping JAR are
+untouched; the driver and its phase-gated trace mixin are S2/S3-deletable
+scaffolding under `src/tools/acceptance/` (`S1Acceptance`, `S1Verifier`,
+`S1Diff`, `S1Facts`, `S1MarkerTraceMixin`, phase-gated on
+`fieldwork.acceptance.phase=s1`).
+
+```sh
+./scripts/gradle-docker.sh verifyFieldworkAcceptance -PacceptancePhase=s1
+```
+
+28 assertions passed on the current working tree with the pinned stack after
+`clean build`; the verifier confirmed the complete save and state close.
+Scratch artifacts (`result-s1.json`, `s1-facts.json`) are overwritten by later
+runs, so the material facts are recorded here.
+
+| Fact | Observed |
+|---|---|
+| Samples / divergence | 1120 per-tick eager-vs-lazy samples; 0 dangerous-direction divergences; 8 safe-direction opens, 8 heals, 0 direction changes, 0 unresolved at exit |
+| Safe self-heal | 7 of 8 healed in 1–3 ticks (direct-craft allocation, marker place, marker release, explosion, assembled-craft bootstrap, split child, multi-chunk marker); the 8th (multi-chunk release) persisted 203 ticks and healed only at teardown — finding 1 |
+| Publications / answers | WORLD published 4 (direct craft ×2, split child, cadence revalidation), PRIVATE 5; shadow answers WORLD 213, PRIVATE 227, UNVERIFIED→PENDING 213, absent→PENDING 472 |
+| Cadence | The split child's queried WORLD claim enqueued revalidation at exactly 200 ticks since its last revalidation (tick 236) and re-published WORLD the next tick, within the 16-scans-per-tick budget |
+| Fault-discarded allocation | Removed cleanly through the observer; the orphan/ghost backstops never fired (0 orphan events; reconcile sweeps at ticks 100/200 found nothing) — retained as insurance, not exercised by this matrix |
+| Holding round-trip | `UNLOADED` tore the lazy entry down; Sable auto-reload re-added it and PRIVATE republished with the marker intact; both sides agreed PENDING while held |
+| Explosion | Power-3.0 DESTROY on an isolator "bomb": the bomb survived, block callbacks fired (present=true at onRemove HEAD reads is harmless — the scan decides), PRIVATE republished in one tick, registry unchanged (READY n=1) |
+| Split | The heatmap split created the child; the isolator stayed with the parent (`disassemble-target`: isSplitChild=false, parentMarkers=1); the unmarked child bootstrapped observer-add → UNVERIFIED → WORLD in one tick (guard delta 1). Marker migration across a split boundary was not exercised — still uncovered |
+| Disassembly | The marked sublevel (the direct craft's bomb marker) disassembled; the marker returned inactive at the target; observer removal tore the entry down |
+| Teardown | All 5 watched crafts: eager forgot (PENDING), lazy dropped its entries (PENDING), 0 retained |
+| Coverage (S0-F9 re-confirmed) | 0 partial-coverage events; 0 coverage-lost demotions; the external chunk unforce never unloaded a plot holder chunk (`hasChunk` stayed true) |
+
+Findings carried into S2:
+
+1. **R1 coverage basis must be re-based (safe direction, fail-closed).** The
+   plot bounding box is content bounds and can exclude the center anchor: a
+   24-block floor at plot Y=127 reported a bbox at minY=maxY=127 while
+   `getCenterBlock()` sat at Y=128. The runtime `bbox.contains(center)`
+   consistency check then fail-closed to UNDETERMINED and the lazy side stayed
+   PENDING for 203 ticks while eager said WORLD — over-isolation, never a
+   leak, but outside the "self-healing within cadence" expectation. In all
+   three logged `space.facts` pairings the bbox chunk positions agreed with
+   the plot holders' loaded-chunk positions, so S2 should decide coverage from
+   "every bbox chunk position is a loaded holder position" (keeping the
+   undetermined fail-closed path) instead of anchor containment.
+2. **Deferred-scan spin.** While coverage stays unconfirmable the scan
+   re-enqueues every tick (205 deferred scans for one craft over 203 ticks):
+   bounded O(1) per craft per tick, but S2 needs a backoff or the finding-1
+   coverage fix so a permanently unconfirmable plot does not spin.
+3. **Event-coverage parity at flip.** S1 invalidation arrived through the
+   phase-gated trace mixin; S2 production invalidation uses real lifecycle
+   events. The S2 flip must verify parity between the two seams.
+
+Exit-criteria verdict: zero dangerous-direction divergences — met. Safe-
+direction divergences bounded and fail-closed — met; "self-healing within
+cadence" — met for 7 of 8, not for the finding-1 case (203 > M=200), whose
+root cause is identified and assigned to S2. The contract amendments in
+design §8 remain deferred until S2/S3 lands.
+
+### Verified-membership S2-A shadow parity — 2026-12-24
+
+Production stage S2-A of the lazy [verified-membership
+model](../design/verified-membership.md) §10: the shipping `VerifiedMembership`
+cache runs beside the unchanged eager registry, driven only by production
+wiring — `FieldworkChunkEvents` started/tick call `begin()`/`postTick()` on the
+game bus and `IsolationRuntime.markerChanged` drives invalidation. There are no
+Sable lifecycle mixins. The query path still answers from the eager registry;
+the cache is shadow-only until S2-B flips `ScopeResolver`.
+
+```sh
+./scripts/gradle-docker.sh verifyFieldworkAcceptance -PacceptancePhase=s2
+```
+
+31 assertions passed on the current working tree with the pinned stack after
+`build`; the verifier confirmed the complete save and state close. The
+`S2Acceptance` driver re-runs the S1 lifecycle matrix but diffs the cache
+against a ground-truth oracle computed from live block state
+(`IsolationRuntime.markers`: markers present → private, marker-free → WORLD,
+craft absent → PENDING) instead of the eager registry: the registry is purely
+marker-event driven and would mislabel marker-free crafts the cache correctly
+verifies as WORLD. A `Listener` bridge copies cache counters/events into the
+shared facts collector, which now dumps phase-named files (`s2-facts.json`;
+phase `s1` keeps `s1-facts.json`).
+
+| Fact | Observed |
+|---|---|
+| Samples / divergence | 1120 per-tick truth-vs-cache samples; 0 dangerous-direction divergences; 8 safe-direction opens, 8 heals, 0 direction changes, 0 unresolved at exit |
+| Finding-1 resolved | Max safe heal 3 ticks (S1: 203). The bbox-chunk coverage basis produced `coverage.full` 7 with zero undetermined/partial/lost-demote; the marker-free multi-chunk craft2 verified WORLD while its plot chunks stayed loaded (the chunk-32 unforce was moved after the observation on purpose) |
+| Event-coverage parity (S1 input c) | Production invalidation fired `marker.invalidate` 11 times; container observers recorded the real lifecycle (6 adds / 6 removes, including the holding round-trip pair) |
+| Fault-discarded allocation | Sable rolls the fault allocation back synchronously: the ghost entry died through `observer.removed` (REMOVED) in the same tick and ends ABSENT with no leak; the orphan backstop stayed unexercised insurance, matching the S1 observation |
+| Cadence | `revalidate.enqueued` 2 / `revalidate.run` 2; no `scan.deferred` or `defer.*` fired because coverage was always FULL, so the backoff paths stayed dormant in this matrix |
+| Publications / answers | WORLD published 7, PRIVATE 9; answers WORLD 417, PRIVATE 222, UNVERIFIED→PENDING 14, absent→PENDING 472 |
+| Matrix parity with S1 | Marker place/remove, explosion, assembly, holding round-trip (UNLOADED removal → auto-reload, same UUID), split (isolator stayed with the parent; the child bootstrapped WORLD), disassembly (marker returned inactive), multi-chunk craft2, teardown: all 5 watched crafts answer PENDING and `entryCount()` returns to 0 |
+| Regressions | `core` 8/8, `s1` 28/28 and `lifecycle` 33/33 re-passed with the cache active, confirming the shadow cache does not disturb eager behavior or existing barriers |
+
+Deferred with rationale: the proactive chunk load/unload coverage seam.
+Coverage is re-verified per scan and at cadence, the S0-F9 result showed no
+externally inducible partial coverage, container-presence gating keeps absent
+crafts PENDING, and the eager wraps remain authoritative until S2-B/S3;
+revisit the seam when the wraps retire.
+
+Verdict: S2-A shadow parity met — zero dangerous divergences against ground
+truth, bounded safe heals (≤3 ticks), event-driven invalidation and cadence
+revalidation behave as designed, and no entry leaks. The design §8 contract
+amendments remain deferred until S2/S3 completes.
+
+### Verified-membership S2-B query-path flip — 2026-12-24
+
+Production stage S2-B of the lazy [verified-membership
+model](../design/verified-membership.md) §10: `ScopeResolver.craft()` now
+returns the verified-membership cache answer once membership has begun
+(`state.membership().begun()`), falling back to the eager registry only before
+the first begin. The barrier/candidate branches stay authoritative until the
+eager wraps retire (S3). There are still no Sable lifecycle mixins and no
+query-time scans: `IsolationRuntime.markerChanged` invalidation plus the
+tick-boundary `postTick()` rescan remain the only state-change sources.
+
+Driver-side settles: the acceptance drivers run synchronously inside one
+server tick, so entries created or invalidated mid-tick (assembly, bind
+`useBlock` marker re-sets, visual ACTIVE updates, holding round-trips,
+seed-phase unload→revoke→reload) stay UNVERIFIED until the next `postTick()`.
+The `MembershipSettle` helper advances only the scan loop to its terminal
+WORLD/PRIVATE answer before query clusters; it supplies no scope answer of its
+own (deny-when-unknown is untouched; production paths never call it). One
+ordering rule proved decisive: a settle must precede the refresh/packet call
+that computes a receiver latch, not merely precede the assertion that reads
+it.
+
+Full phase matrix re-run green on the flipped tree after `build` (pinned
+stack; the verifier confirmed complete saves and state close):
+
+| Phase | Assertions | Phase | Assertions |
+|---|---|---|---|
+| core | 8 | scribing / scribing-reload (consecutive JVMs) | 239 / 26 |
+| network | 174 | binding | 177 |
+| refresh | 69 | binding-reset | 57 |
+| movement | 74 | binding-faults | 134 |
+| lifecycle | 33 | controller-index | 43 |
+| packed | 24 | controller-work | 15 |
+| schematic | 376 | seed / reload (consecutive JVMs) | 24 / 25 |
+| s1 / s2 shadow | 28 / 31 | binding-seed / binding-reload (consecutive JVMs) | 30 / 27 |
+
+Fault-phase notes: in `binding-faults`, the "issue"/"grant" scenarios arm
+their faults after the bind gate, which itself now resolves through the
+cache; the driver settles after assembly and after each successful bind so the
+armed fault points stay reachable, and the `binding acceptance error:
+final-refresh` lines in that phase's log are the expected `-error` variant
+injection, not failures. `binding-seed`/`binding-reload` share one settle
+before the authority query: the seed driver's synchronous
+unload→revoke→reload cycle and the reload JVM's world-load marker events both
+leave the entry UNVERIFIED at query time inside one tick. Expect-0 checks
+after a mid-tick invalidation can pass while the entry is PENDING; the
+positive-value checks in the matrix are the meaningful flip evidence.
+
+Verdict: S2-B flip verified — the full acceptance matrix passes with
+`ScopeResolver.craft()` answering from the verified-membership cache. The
+design §8 contract amendments remain deferred until S3 (eager-wrap retirement)
+completes.
+
+### Ownership and split regression — 2026-12-20
+
+The current `split` phase requires normal completion. The December 14
+exception-catching driver and its counts below are historical. The heatmap
+fixture uses real cuts and advances heatmap work directly for deterministic
+topology. Its separate radio and recovery fixtures use `ServerTickEvent.Post`
+in a disposable world. No probe supplies a scope or receiver answer.
+
+The straight and multi-child cuts conserve blocks and markers, with and
+without markers. The bypass beam has 395 remaining blocks. Simultaneous
+cuts need no split transaction. Staggered cuts send one now-air position
+through ordinary assembly, with one source and one destination position,
+two UUIDs and one empty-child removal. There is no 395-position radio root,
+retained child registry entry or failed holder. The fixture still counts the
+beam for verification. This is work accounting, not a measured speedup.
+
+For each of Create and Simulated, move just the transmitter or just the
+powered receiver plus its support, leaving the isolator fixed. Each starts
+at 15; change the separated source to 12 in T and 14 in T+1. At ticks
+23/28/33/38 the four no-alternative cases read 0; at 43/48/53/58 the
+reachable same-frequency source retains 9. The T+2 checks cover the second
+change. A negative run without the exact destination Create anchor retained
+15 at tick 33 even with a bucket refresh. The fix uses the restored receiver
+before native registration, without forcing a native tick or adding it to a
+network. Simulated uses its existing cold position index.
+
+Both marker types traverse WORLD→A→A→B→WORLD. Nested writes enroll the
+second craft. An injected final publication failure at 60 propagates and
+leaves PENDING; by 61 automatic retry has cleared it. A suppressed destination
+write then keeps both move ends pending through ticks 62–64 with unrelated
+WORLD available. After the fixture restores the missing physical evidence
+at 64, both sides settle by 65 without a repair command. This tests local
+recovery, not restoration of lost blocks. Removing and reusing the plot
+checks actual registry absence separately from the missing-key default.
+Twenty lookups after dropping the new live craft's derived entry return
+PENDING and queue one key. At 66 the actual marker is private again,
+pending count is zero and neither craft nor either position is blocked.
+`/fieldwork status` reports pending count and withheld tokens. The intentional
+publication fault and incomplete move log unconfirmed output; a log entry is
+not proof of withdrawal.
+
+**Executed on the current working tree** (default version unchanged):
+
+```sh
+./scripts/gradle-docker.sh clean build verifyFieldworkAcceptance -PacceptancePhase=split
+for phase in seed reload binding-seed binding-reload binding binding-faults binding-reset movement controller-work controller-index network refresh lifecycle packed; do
+    keep=''
+    case "$phase" in *reload) keep=-PacceptanceKeepWorld;; esac
+    ./scripts/gradle-docker.sh verifyFieldworkAcceptance "-PacceptancePhase=$phase" $keep || exit 1
+done
+./scripts/verify-ponder-docker.sh -PponderCreateOnly -PponderVisualSmoke -PponderLanguage=zh_tw
+```
+
+| Check | Observed result |
+|---|---|
+| Clean build and JUnit | 151 tests, zero skipped, failures or errors |
+| Shipping isolation | `create_fieldwork-neoforge-1.21.1-0.1.0.jar` SHA-256 `73b096150a2f4294da24bc6716a954b0065915bc0cde206095bb796e858dc46a`; LICENSE, both strict configs, no split wrapper, acceptance probes or research drivers |
+| Split, 21.1.257 / 2.0.5 / 1.3.2 | 137 assertions |
+| Split, 21.1.268 / 2.0.6 / 1.3.3 | 137 assertions; source trees compared equal |
+| Seed → reload; binding seed → reload | 24 → 25; 30 → 27, independent JVMs and retained worlds |
+| Binding / faults / reset | 177 / 134 / 57 |
+| Movement / controller work / controller index | 74 / 15 / 43 |
+| Network / refresh / lifecycle / packed | 174 / 69 / 33 / 24 |
+| Create-only Xvfb client | `integrated=false`, zero integration scenes, complete save |
+
+All listed server phases passed the verifier including save and state close.
+The full sequence ran serially after an earlier parallel Gradle invocation
+timed out on the shared cache lock. Only the split phase was repeated on the
+player dependency stack. Create-only is a development client compatibility
+check, not a new packaged installer or manual player pass.
+
+The player dependency comparison uses a disposable copy of the **current**
+source and build files, the two verified JARs and hashes from the historical
+recipe below, and the isolated 21.1.268 verification metadata. Substitute only
+the two audited mod dependencies and append their checksums in the copy.
+Run `./scripts/gradle-docker.sh -p "$d" -Pneo_version=21.1.268 verifyFieldworkAcceptance -PacceptancePhase=split`.
+No version override, player save or release is involved. These fixtures
+do not establish the exact actions of the original player or cover client
+GUI, multiplayer, real explosions or arbitrary upstream data loss.
+
+### Heatmap split publish conflict — 2026-12-14
+
+**Historical reproduction on both stacks.** The earlier `split` phase passed when it caught the
+specific production exception and verifies the retained barriers. This is a
+diagnosis of an open failure, not a fix. These were fresh headless development
+servers, Minecraft 1.21.1 / Create 6.0.10, with default 200 heatmap steps per
+tick. `git diff v0.3.1 HEAD` at `b688454` changed only `CHANGELOG.md`; the
+production source also compared identical to the exported tag (`02a5156`).
+
+| Source / NeoForge / Sable / bundled Aeronautics | lifecycle | split |
+|---|---:|---:|
+| checkout, default local version / 21.1.257 / 2.0.5 / 1.3.2 | 33 passed | 61 passed |
+| v0.3.1 / 21.1.268 / 2.0.6 / 1.3.3 | 33 passed | 61 passed |
+
+Both lifecycle baselines ran before adding the split driver and include
+deliberate observer/rollback faults. The split runs used real assembly,
+removal and heatmap callbacks without injected failures. The verifiers checked
+complete saves and server-state close. Pinned `clean build` passed 151 JUnit
+tests and shipping isolation; default JAR SHA-256
+`c64f0d17fbb84b1a4c7e0c50ac97af979f0cebaae80b268e3244c38330e8481e`.
+
+**Standalone reproducer.** In `SplitAcceptance.bridge(true)`, assemble a
+stone beam extending east from the anchor (x=0..390). On its plot add a
+bypass at the same height, z=2 for x=1..5 and z=1 at x=1,5. Tick the heatmap
+128 times, remove x=2 and 4 on the beam, tick the heatmap once, remove x=3,
+then continue ticking (bound 512). No isolator, impact or other craft is
+needed. Removing all three before that intervening tick left one READY/WORLD
+craft with the same 395 live positions. These are direct heatmap ticks within
+the driver, not an integrated-client physics replay.
+
+Both final traces (`SPLIT_TRACE` in `logs/latest.log`) showed:
+
+1. `#30 split` captured 395 non-air positions via `IsolationRuntime.blocks`.
+   Sable then called assembly for x=3: `input=1 air=1 captured=0`. The heatmap
+   supplied a now-empty position outside that snapshot.
+2. `TransitionCoordinator.begin` joins an assembly under split only on
+   position intersection. `#31 assemble parent=30 root=true` instead acquired
+   its own token. During capture `touch` found the **same craft** held by
+   `[30]` and set failed before the frame was pushed. The overlap line
+   therefore precedes the begin line. Move joined #31; both callbacks returned
+   success with `alreadyFailed=true`. The failed flag short-circuited ledger
+   validation. #31 was withheld (2 crafts / 2 positions).
+3. Empty child removal (#32, zero positions) succeeded. The split callback
+   succeeded and `#30 ledger=true`, but the original craft still had holders
+   `[30,31]`. `publish:440` threw `Overlapping transaction remains blocked`
+   via `end:322` and `SplitLifecycleMixin`; #30 was withheld (1 craft / 395
+   positions). The stack emptied, both tokens remained, the beam and removed
+   position were blocked, and both parent and detached child keys were
+   blocked and FAILED/PENDING.
+
+The player-version standalone rerun with only `bridge(true)` in `run()` and
+the tag's original acceptance mixin JSON reproduced #3 then #2 (13 assertions)
+without `SplitTraceMixin` or earlier cases. The six normal cases split off
+one or three blocks or two two-block children, with and without end isolators.
+All eight child assemblies joined; live snapshots matched actual markers,
+blocks were conserved and no failed tokens remained. After explicit removal
+the six marked keys read INITIALIZING and eight unmarked keys still read
+READY(empty) despite UUID absence. Marked removals also logged queued visual
+updates for nonexistent plot holders. Neither observation was necessary for
+the standalone conflict.
+
+The reported #85 → #84 stack and outer footprint match this mechanism, but
+#85 tracked **three** positions rather than two. Counts are transaction
+footprints, not fragment sizes. The original kind, join decision, extra
+position and impact trigger remain unproven. No player save, exact event
+sequence or integrated modpack replay was available. To attribute that
+incident, capture the two tokens' begin/input, first overlap or callback
+failure, ledger and publish holders around the split, or supply a disposable
+pre-event world copy with reproduction steps.
+
+**Rerun from the repository root** (fresh acceptance worlds; run serially):
+
+```sh
+./scripts/gradle-docker.sh verifyFieldworkAcceptance -PacceptancePhase=lifecycle
+./scripts/gradle-docker.sh clean build verifyFieldworkAcceptance -PacceptancePhase=split
+grep SPLIT_TRACE run-fieldwork-acceptance/logs/latest.log
+```
+
+For the player stack, export the tag, overlay only the acceptance driver and
+phase allowlist, and bootstrap the additional NeoForge checksums in that
+disposable project. The two downloaded hashes below were also checked against
+Modrinth's published SHA-512 values. Run in a shell with `set -e`:
+
+```sh
+set -e
+mkdir -p .audit
+d=$(mktemp -d .audit/split.XXXXXXXX)
+git archive v0.3.1 build.gradle settings.gradle gradle.properties gradle smoke/artifacts.lock src LICENSE | tar -xC "$d"
+cp -r src/tools/acceptance "$d/src/tools/"
+sed -i "s/'lifecycle', 'packed'/'lifecycle', 'split', 'packed'/;s/auditedMods 'maven.modrinth:T9PomCSv:U678xqle'/auditedMods files('sable.jar', 'aero.jar')/;/auditedMods 'maven.modrinth:oWaK0Q19:44pLdPGg'/d" "$d/build.gradle"
+curl -fsSL https://cdn.modrinth.com/data/T9PomCSv/versions/fg9dTRz9/sable-neoforge-1.21.1-2.0.6.jar -o "$d/sable.jar"
+curl -fsSL https://cdn.modrinth.com/data/oWaK0Q19/versions/demX2roU/create-aeronautics-bundled-1.21.1-1.3.3.jar -o "$d/aero.jar"
+cat >> "$d/smoke/artifacts.lock" <<'EOF'
+9c199157843bf953a47dff625fc5bb41c01a90538d35ad18e6996bbcb8a617c2 sable.jar
+f430c52eedc1a20f7458c9f5b07cc212fe90869bd302c69c6dedf7b75a2a5c9f aero.jar
+EOF
+./scripts/gradle-docker.sh -p "$d" -Pneo_version=21.1.268 -Pmod_version=0.3.1 --write-verification-metadata sha256 verifyFieldworkAcceptance -PacceptancePhase=lifecycle
+./scripts/gradle-docker.sh -p "$d" -Pneo_version=21.1.268 -Pmod_version=0.3.1 verifyFieldworkAcceptance -PacceptancePhase=split
+grep SPLIT_TRACE "$d/run-fieldwork-acceptance/logs/latest.log"
+```
 
 ### Direct Sable allocation compatibility — 2026-11-22
 
@@ -887,6 +1230,10 @@ Minecraft 1.21.1 / NeoForge 21.1.257 / Create 6.0.10 / Sable 2.0.5 / Aeronautics
 ./scripts/gradle-docker.sh verifyFieldworkAcceptance -PacceptancePhase=lifecycle
 ./scripts/gradle-docker.sh verifyFieldworkAcceptance -PacceptancePhase=packed
 ./scripts/gradle-docker.sh verifyFieldworkAcceptance -PacceptancePhase=schematic
+# Tooling-only shadow reconcile (S1); the driver is deleted at S3
+./scripts/gradle-docker.sh verifyFieldworkAcceptance -PacceptancePhase=s1
+# S2-A shadow parity (S2Acceptance); the driver is deleted at S3
+./scripts/gradle-docker.sh verifyFieldworkAcceptance -PacceptancePhase=s2
 # Consecutive independent JVMs; no world-resetting phase between these
 ./scripts/gradle-docker.sh verifyFieldworkAcceptance -PacceptancePhase=scribing
 ./scripts/gradle-docker.sh verifyFieldworkAcceptance -PacceptancePhase=scribing-reload -PacceptanceKeepWorld

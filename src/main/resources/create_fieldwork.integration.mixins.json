@@ -10,7 +10,6 @@
     "isolator.AssemblyLifecycleMixin",
     "isolator.LoadLifecycleMixin",
     "isolator.ContainerLifecycleMixin",
-    "isolator.SplitLifecycleMixin",
     "isolator.DisassemblyLifecycleMixin",
     "isolator.MarkerMutationMixin",
     "wireless.TrainConditionMixin",

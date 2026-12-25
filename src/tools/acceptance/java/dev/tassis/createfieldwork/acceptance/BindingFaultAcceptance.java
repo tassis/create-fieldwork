@@ -57,6 +57,7 @@ final class BindingFaultAcceptance {
         link(origin.east(2)); positions.add(origin.east(2));
         var craft = SubLevelAssemblyHelper.assembleBlocks(level, origin, positions, BoundingBox3i.from(positions));
         var inside = (RedstoneLinkBlockEntity) level.getBlockEntity(craft.getPlot().getCenterBlock().east(2)); inside.tick();
+        MembershipSettle.settle(state, IsolationRuntime.key(craft));
         var world = link(origin.offset(6, 0, 8));
         var actor = new ServerPlayer(level.getServer(), level, new GameProfile(UUID.randomUUID(), "BindingFault" + index), ClientInformation.createDefault());
         var transport = new ControllerAcceptance.Transport();
@@ -72,6 +73,7 @@ final class BindingFaultAcceptance {
                 check.accept(point + " baseline ordinary source is public15", world.getReceivedSignal() == 15 && inside.getReceivedSignal() == 0);
             } else {
                 actor.setShiftKeyDown(true); bind(actor, craft.getPlot().getCenterBlock().east()); actor.setShiftKeyDown(false);
+                MembershipSettle.settle(state, IsolationRuntime.key(craft));
                 input(actor, false); input(actor, true);
                 check.accept(point + " baseline managed source controls A15 only", inside.getReceivedSignal() == 15 && world.getReceivedSignal() == 0);
             }

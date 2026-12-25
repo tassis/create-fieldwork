@@ -25,9 +25,8 @@ Method signatures below use short class names; source contains actual descriptor
 | `isolator.AssemblyLifecycleMixin` | `assembleBlocks` and `moveBlocks`, one exact WrapMethod each | Outer completion, pre-write source/destination barriers and marker ledger |
 | `isolator.LoadLifecycleMixin` | `fullyLoad(ServerLevel,SubLevelData)ServerSubLevel`, one WrapMethod | Initialization and success/null/failure cleanup |
 | `isolator.ContainerLifecycleMixin` | `allocateSubLevel` and `removeSubLevel`, one exact WrapMethod each | UUID INITIALIZING, pre-return partial-allocation rollback/fallback quarantine and teardown |
-| `isolator.SplitLifecycleMixin` | `SubLevelHeatMapManager.split()V`, one WrapMethod | Real heatmap bridge removal/children and identity reconstruction |
 | `isolator.DisassemblyLifecycleMixin` | `SimAssemblyHelper.disassembleSubLevel(...)V`, one WrapMethod | WORLD destination protection and inactive returned markers |
-| `isolator.MarkerMutationMixin` | `LevelChunk.setBlockState(BlockPos,BlockState,boolean)BlockState`, one WrapMethod | Identity/publication transaction; BEGIN fault aborts pre-write |
+| `isolator.MarkerMutationMixin` | `LevelChunk.setBlockState(BlockPos,BlockState,boolean)BlockState`, one WrapMethod | Fence first/last and smart identity changes before callbacks; capture nested edits outside the current write set; index native source changes |
 | `controller.routing.ManualControllerEntryMixin` | `LinkedControllerServerHandler$ManualFrequencyEntry` interface/unique fields; no replacement | Provenance/session/published-scope metadata |
 | `controller.routing.ControllerPacketMixin` | `handleItem`'s `receivePressed(...)V` INVOKE require1/allow1 | Validated server packet context for handheld/lectern input |
 | `controller.routing.ControllerHandlerMixin` | `receivePressed`'s `Collection.add(Object)Z` and `ManualFrequencyEntry.updatePosition(BlockPos)V`, each INVOKE require1/allow1 | Managed native-add recovery and accepted position/source reconciliation; no tick injection |
@@ -178,12 +177,43 @@ Docker Java21 `javap -p -c`. The durable summary is:
 
 Line numbers identify that export only. Bytecode proves composition; dynamic main-only assertions establish scope/range/callback/lifecycle effects.
 
+## Split and ownership revision
+
+No production injection targets the heatmap. `assembleBlocks(ServerLevel,BlockPos,Iterable,BoundingBox3ic):ServerSubLevel`
+is the child boundary, including an air-only request. No full-parent non-air
+intersection determines participation. `moveBlocks(ServerLevel,AssemblyTransform,Iterable):void`
+also covers independent transfers. In the audited transformed method on both
+stacks, `beforeMove` (380) precedes save (407), destination write (529),
+restore (569), `afterMove` (604), neighbor notification (763) and source
+clearing (892). Per-block callbacks cannot prove batch completion, and a
+destination can skip placement callbacks. Keep the before/after footprint
+and validate marker transfer independently of normal return.
+
+Container addition precedes content restoration; removal notification precedes
+UUID deletion. Keep allocation rollback, successful full-load and confirmed
+removal boundaries. Disassembly needs the returning WORLD footprint. Native
+registration handles normal endpoints; a restored Create receiver may still be
+absent from its bucket. Use its destination BE at the existing targeted
+`updateNetworkOf` seam. No extra receiver, vanilla signal or physics hook.
+
 ## Driver isolation
 
 The `src/tools/acceptance/` tool has publication, visual, marker-write, binding-ledger/grant/
 withdrawal/refresh, lectern-assignment and post-removal faults plus two counters. Driver-only
 flags never supply authorization/registry answers or ship. Fault injections
 supply no-op/throw/nested inputs; counters observe work without changing behavior.
+
+`SplitTraceMixin` observes `TransitionCoordinator` only in the acceptance
+driver. All probes are non-cancelling, with one site per named method, no
+slices or ordinals. Let `T` denote `TransitionCoordinator$Transaction`,
+`B` denote `ControllerSources$BindingChange`, and `L` denote `ServerLevel`.
+HEAD: `begin(String,L,Iterable):void`, `touch(T,CraftKey):void`,
+`position(T,L,BlockPos):void`, `allocationFailed():void`,
+`end(String,boolean):void`, `publish(T):Set`, `fail(T,Throwable):void`.
+RETURN: `begin(String,L,Iterable,B):void`, `beginAllocation(L,UUID):void`,
+`validLedger(T):boolean`, `publish(T):Set`. Private frame and transaction
+fields are read reflectively only during the `split` phase. See the
+[heatmap reproduction](redstone-link-isolator-acceptance.md#heatmap-split-publish-conflict--2026-12-14).
 
 Historical `testmod` runs without main. Use `verifyFieldworkAcceptance`, not prototype passes, for production evidence.
 

@@ -42,11 +42,16 @@ public final class IsolationRegistry {
 
     public Scope scope(CraftKey key) {
         Snapshot snapshot = snapshot(key);
-        if (snapshot.status == Status.FAILED) return Scope.PENDING;
-        return snapshot.status == Status.READY && snapshot.positions.isEmpty() ? Scope.WORLD : Scope.privateCraft(key);
+        if (snapshot.status != Status.READY) return Scope.PENDING;
+        return snapshot.positions.isEmpty() ? Scope.WORLD : Scope.privateCraft(key);
     }
 
     public void begin(CraftKey key) { put(key, INITIALIZING); }
+
+    public boolean contains(CraftKey key) {
+        checkThread.run();
+        return crafts.containsKey(key);
+    }
 
     public void fail(CraftKey key) { put(key, FAILED); }
 
@@ -65,7 +70,7 @@ public final class IsolationRegistry {
         put(key, new Snapshot(Status.READY, positions));
     }
 
-    /** A removed craft resolves private if queried by its old key; it never inherits a new plot owner. */
+    /** A stale key remains pending and never inherits a new plot owner. */
     public void forget(CraftKey key) {
         checkThread.run();
         if (crafts.remove(Objects.requireNonNull(key, "key")) != null) changed.run();

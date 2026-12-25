@@ -25,6 +25,10 @@ public final class IsolationRuntime {
 
     public static void markerChanged(ServerLevel level, BlockPos pos, boolean present) {
         var state = FieldworkStateAccess.get(level.getServer());
+        // Lazy cache invalidation precedes the transaction guard: a denied query
+        // during a transaction is the safe direction, and the post-tick scan
+        // re-derives true membership from block state.
+        state.membership().markerChanged(level, pos, present);
         if (state.transitions().active()) return; // outer transaction owns complete reconstruction
         // A callback may replace this position again before an older onRemove
         // or onLoad finishes. Never apply that stale event to a newer marker.
