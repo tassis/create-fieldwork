@@ -267,6 +267,7 @@ final class ControllerAcceptance {
             var lecternEntries = LinkedControllerServerHandler.receivedInputs.get(level).get(actor.getUUID());
             check.accept("lectern entry still uses player WORLD distance coordinate", ((com.simibubi.create.content.redstone.link.IRedstoneLinkable) lecternEntries.iterator().next()).getLocation().equals(actor.blockPosition()));
             level.removeBlock(stored.offset(1, 0, 0), false);
+            MembershipSettle.settle(state, IsolationRuntime.key(craft));
             signal("removing last marker releases lectern to WORLD", outside, 15);
             transport.connected = false;
             LinkedControllerServerHandler.tick(level);

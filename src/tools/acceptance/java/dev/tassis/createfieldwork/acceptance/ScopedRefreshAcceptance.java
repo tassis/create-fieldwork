@@ -105,19 +105,31 @@ final class ScopedRefreshAcceptance {
     }
 
     private void boundaryAndPrivateCounts() {
-        RefreshMetrics.measure(() -> level.removeBlock(marker, false));
+        // R1: the marker write only invalidates and queues; the scoped collection
+        // and publication run on the post-tick loop, so the driver settles inside
+        // each measured window (the production seam is the membership postTick).
+        RefreshMetrics.measure(() -> {
+            level.removeBlock(marker, false);
+            MembershipSettle.settle(state(), IsolationRuntime.key(craft));
+        });
         check.accept("last-marker scope collection includes A", count(level, a, false) > 0 && count(level, a, true) > 0);
         excluded("last-marker removal");
         check.accept("last-marker removal performs zero cold calls in unrelated dimension", RefreshMetrics.total(nether.dimension()) == 0);
-        check.accept("scoped last-marker return already exposes WORLD15", outside.getReceivedSignal() == 15);
-        RefreshMetrics.measure(() -> level.setBlock(marker, FieldworkContent.ISOLATOR.get().defaultBlockState(), 3));
+        check.accept("scoped last-marker settle exposes WORLD15", outside.getReceivedSignal() == 15);
+        RefreshMetrics.measure(() -> {
+            level.setBlock(marker, FieldworkContent.ISOLATOR.get().defaultBlockState(), 3);
+            MembershipSettle.settle(state(), IsolationRuntime.key(craft));
+        });
         excluded("first-marker placement");
         check.accept("first-marker placement performs zero cold calls in unrelated dimension", RefreshMetrics.total(nether.dimension()) == 0);
-        check.accept("scoped first-marker return immediately withdraws to7", outside.getReceivedSignal() == 7);
+        check.accept("scoped first-marker settle withdraws to7", outside.getReceivedSignal() == 7);
+        // Private-to-private churn still performs no receiver work inside the
+        // write call itself; its deferred scoped pass is bounded elsewhere.
         RefreshMetrics.measure(() -> level.setBlock(extra, FieldworkContent.ISOLATOR.get().defaultBlockState(), 3));
         check.accept("one-to-two private markers perform zero cold receiver updates", RefreshMetrics.total() == 0);
         RefreshMetrics.measure(() -> level.removeBlock(extra, false));
         check.accept("two-to-one private markers perform zero cold receiver updates", RefreshMetrics.total() == 0);
+        MembershipSettle.settle(state(), IsolationRuntime.key(craft));
     }
 
     private void fastPathFailuresAndNestedWrites() {
@@ -136,6 +148,7 @@ final class ScopedRefreshAcceptance {
         }); } finally { MarkerWriteFaults.clear(); }
         check.accept("failed fast add leaves index and privacy intact", thrown[0] && !positions().contains(extra) && positions().contains(marker) && RefreshMetrics.total() == 0);
         level.setBlock(extra, FieldworkContent.ISOLATOR.get().defaultBlockState(), 3);
+        MembershipSettle.settle(state(), IsolationRuntime.key(craft));
         MarkerWriteFaults.arm(MarkerWriteFaults.NO_OP, extra, () -> check.accept("no-op fast removal leaves the index untouched at attempted write", positions().contains(extra)));
         try { RefreshMetrics.measure(() -> level.removeBlock(extra, false)); } finally { MarkerWriteFaults.clear(); }
         check.accept("no-op fast removal leaves both indexed markers untouched", positions().contains(extra) && positions().size() == 2 && RefreshMetrics.total() == 0);
@@ -147,8 +160,11 @@ final class ScopedRefreshAcceptance {
         }); } finally { MarkerWriteFaults.clear(); }
         check.accept("failed fast removal leaves both indexed markers intact", thrown[0] && positions().size() == 2 && RefreshMetrics.total() == 0);
         MarkerWriteFaults.arm(MarkerWriteFaults.AFTER_WRITE, extra, () -> level.removeBlock(marker, false));
-        try { RefreshMetrics.measure(() -> level.removeBlock(extra, false)); } finally { MarkerWriteFaults.clear(); }
-        check.accept("nested last-marker removal uses full synchronous boundary", positions().isEmpty() && count(level, a, false) > 0 && outside.getReceivedSignal() == 15);
+        try { RefreshMetrics.measure(() -> {
+            level.removeBlock(extra, false);
+            MembershipSettle.settle(state(), IsolationRuntime.key(craft));
+        }); } finally { MarkerWriteFaults.clear(); }
+        check.accept("nested last-marker removal settles to scoped WORLD publication", positions().isEmpty() && count(level, a, false) > 0 && outside.getReceivedSignal() == 15);
         level.setBlock(marker, FieldworkContent.ISOLATOR.get().defaultBlockState(), 3);
         MarkerWriteFaults.arm(MarkerWriteFaults.AFTER_WRITE, extra, () -> level.removeBlock(marker, false));
         try { RefreshMetrics.measure(() -> level.setBlock(extra, FieldworkContent.ISOLATOR.get().defaultBlockState(), 3)); }
@@ -226,7 +242,10 @@ final class ScopedRefreshAcceptance {
                 state().refresh().refresh(RefreshScope.frequency(level.dimension(), b));
             }
         };
-        RefreshMetrics.measure(() -> level.removeBlock(marker, false));
+        RefreshMetrics.measure(() -> {
+            level.removeBlock(marker, false);
+            MembershipSettle.settle(state(), IsolationRuntime.key(craft));
+        });
         check.accept("callback adds new work after initial A-only selection", requested[0]);
         check.accept("reentrant B request is merged into a later pass", count(level, b, false) > 0 && count(level, b, true) > 0);
         check.accept("reentrant scope merging still excludes unrelated dimension", count(nether, a, false) == 0 && count(nether, a, true) == 0);
@@ -239,8 +258,15 @@ final class ScopedRefreshAcceptance {
     private void pendingFallback() {
         var pos = stored.offset(4, 0, 0);
         level.setBlock(pos, AllBlocks.REDSTONE_LINK.getDefaultState().setValue(RedstoneLinkBlock.FACING, Direction.UP), 3);
-        RefreshMetrics.measure(() -> level.removeBlock(marker, false));
-        check.accept("unregistered affected source widens only its dimension", count(level, b, false) > 0 && count(level, b, true) > 0);
+        RefreshMetrics.measure(() -> {
+            level.removeBlock(marker, false);
+            MembershipSettle.settle(state(), IsolationRuntime.key(craft));
+        });
+        // R1: scope collection only sees registered buckets and controller
+        // associations; an unregistered in-footprint endpoint no longer widens
+        // the dimension (that fallback was the dormant D02 publication path).
+        check.accept("unregistered in-footprint source causes no dimension widen", count(level, b, false) == 0 && count(level, b, true) == 0);
+        check.accept("last-marker settle still scopes collection to A", count(level, a, false) > 0);
         check.accept("unknown frequency fallback does not refresh other dimension", count(nether, a, false) == 0 && count(nether, a, true) == 0);
         // The D02 unknown-publication flag is dormant since R1; train conditions
         // only observe registered public sources.
@@ -266,7 +292,10 @@ final class ScopedRefreshAcceptance {
             // Tracking-only player state is deliberately not controller authority.
             // An ordinary handheld remains WORLD and must not enter the craft footprint.
             ((EntityMovementExtension) actor).sable$setTrackingSubLevel(craft);
-            RefreshMetrics.measure(() -> level.setBlock(marker, FieldworkContent.ISOLATOR.get().defaultBlockState(), 3));
+            RefreshMetrics.measure(() -> {
+                level.setBlock(marker, FieldworkContent.ISOLATOR.get().defaultBlockState(), 3);
+                MembershipSettle.settle(state(), IsolationRuntime.key(craft));
+            });
             check.accept("scope collection excludes tracking-only ordinary controller provenance", count(level, trackingKey, false) == 0);
             check.accept("tracking-only state does not retarget ordinary WORLD handheld", receiver.getReceivedSignal() == 15);
             excluded("tracking-only controller marker placement");
@@ -294,10 +323,16 @@ final class ScopedRefreshAcceptance {
             // remains WORLD until native timeout and player craft tracking is irrelevant.
             actor.setServerLevel(level);
             ((EntityMovementExtension) actor).sable$setTrackingSubLevel(craft);
-            RefreshMetrics.measure(() -> level.setBlock(marker, FieldworkContent.ISOLATOR.get().defaultBlockState(), 3));
+            RefreshMetrics.measure(() -> {
+                level.setBlock(marker, FieldworkContent.ISOLATOR.get().defaultBlockState(), 3);
+                MembershipSettle.settle(state(), IsolationRuntime.key(craft));
+            });
             check.accept("craft change excludes unrelated foreign ordinary controller", count(nether, foreignKey, false) == 0 && receiver.getReceivedSignal() == 15);
             excluded("foreign ordinary controller placement");
-            RefreshMetrics.measure(() -> level.removeBlock(marker, false));
+            RefreshMetrics.measure(() -> {
+                level.removeBlock(marker, false);
+                MembershipSettle.settle(state(), IsolationRuntime.key(craft));
+            });
             check.accept("last marker excludes unrelated foreign ordinary controller", count(nether, foreignKey, false) == 0 && receiver.getReceivedSignal() == 15);
             excluded("foreign ordinary controller removal");
             level.setBlock(marker, FieldworkContent.ISOLATOR.get().defaultBlockState(), 3);

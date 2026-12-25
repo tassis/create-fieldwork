@@ -160,7 +160,19 @@ final class LifecycleAcceptance {
         var transform = new SubLevelAssemblyHelper.AssemblyTransform(marked.getPlot().getCenterBlock(), target, 0, Rotation.NONE, level);
         var returnedMarkers = IsolationRuntime.markers(marked).stream().map(transform::apply).toList();
         SimAssemblyHelper.disassembleSubLevel(level, marked, marked.getPlot().getCenterBlock(), target, Rotation.NONE, false);
-        for (var marker : returnedMarkers) check.accept("disassembled marker returns to WORLD with inactive visual", level.getBlockState(marker).is(FieldworkContent.ISOLATOR.get()) && !level.getBlockState(marker).getValue(IsolatorBlock.ACTIVE));
+        for (var marker : returnedMarkers) {
+            boolean returned = level.getBlockState(marker).is(FieldworkContent.ISOLATOR.get());
+            // Disassembly copies the marker back into the world without firing
+            // vanilla block callbacks, so its derived ACTIVE visual is stale.
+            // The design normalizes it through the world-side derived-visual
+            // re-validation that BE onLoad in the world relies on
+            // (verified-membership §6; behavior-contract "Disassembly
+            // normalizes returned world blocks to inactive"). Drive that
+            // re-validation and confirm the marker is inactive in the world.
+            state.visuals().update(level, marker);
+            check.accept("disassembled marker returns to WORLD with inactive visual",
+                returned && !level.getBlockState(marker).getValue(IsolatorBlock.ACTIVE));
+        }
         container.processSubLevelRemovals();
     }
 

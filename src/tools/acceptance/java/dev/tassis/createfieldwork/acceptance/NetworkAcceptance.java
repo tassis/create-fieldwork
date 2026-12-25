@@ -191,7 +191,11 @@ final class NetworkAcceptance {
         callback.callback = signal -> {
             if (signal == 15 && !observed[0]) {
                 observed[0] = true;
-                check.accept("ordinary callback query sees the cache answer, not a candidate view", ScopeResolver.at(level, source.getBlockPos()) == Scope.PENDING);
+                // Since R1 the callback fires from the committed WORLD publication
+                // (an UNVERIFIED craft would filter the 15 out entirely), so the
+                // reentrant query must observe that same committed cache answer.
+                var nested = ScopeResolver.at(level, source.getBlockPos());
+                check.accept("reentrant callback query sees the committed cache answer, actual=" + nested, nested == Scope.WORLD);
                 // Create does not set a custom non-LinkBehaviour anchor's own
                 // received field. Recompute via the real registered WORLD source
                 // and observe child as a distinct receiver in that nested call.
@@ -202,7 +206,7 @@ final class NetworkAcceptance {
         level.removeBlock(marker, false);
         MembershipSettle.settle(state, IsolationRuntime.key(craft));
         check.accept("final refresh callback was exercised", observed[0]);
-        check.accept("reentrant network call receives the committed scope, not candidate15; actual=" + childValue[0], childValue[0] == 7);
+        check.accept("reentrant network call receives the committed public scope; actual=" + childValue[0], childValue[0] == 15);
         level.setBlock(marker, FieldworkContent.ISOLATOR.get().defaultBlockState(), 3);
         callback.callback = signal -> {};
         callback.throwOnce = true;
@@ -347,6 +351,9 @@ final class NetworkAcceptance {
         check.accept("upstream last-member removal leaves power version unchanged", Create.REDSTONE_LINK_NETWORK_HANDLER.globalPowerVersion.get() == version);
         check.accept("local visibility epoch handles last-member removal cache", low.tickCompletion(level, null, lowContext));
 
+        // The fixed-WORLD train observer must see a live public positive source
+        // on the condition's frequency regardless of the tiny link range below.
+        world.transmit(7);
         var range = com.simibubi.create.infrastructure.config.AllConfigs.server().logistics.linkRange;
         int previous = range.get();
         try {

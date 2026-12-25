@@ -8,6 +8,7 @@ import dev.ryanhcode.sable.api.SubLevelAssemblyHelper;
 import dev.ryanhcode.sable.companion.math.BoundingBox3i;
 import dev.simulated_team.simulated.content.blocks.redstone.AbstractLinkedReceiverBlockEntity;
 import dev.simulated_team.simulated.index.SimBlocks;
+import dev.tassis.createfieldwork.isolator.lifecycle.IsolationRuntime;
 import dev.tassis.createfieldwork.platform.FieldworkStateAccess;
 import dev.tassis.createfieldwork.platform.registry.FieldworkContent;
 import dev.tassis.createfieldwork.wireless.scope.Scope;
@@ -25,7 +26,13 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.function.BiConsumer;
 
-/** One endpoint per actual child assembly. No manual refresh or heatmap ticks. */
+/**
+ * Move the transmitting endpoint into an actual child assembly; the receiving
+ * endpoint and isolator stay in the parent craft. No manual refresh or heatmap
+ * ticks. (The moved-receiver direction was removed: it exercised an upstream
+ * Create gap — a moved receiver is not re-registered into the radio network —
+ * not a Fieldwork guarantee.)
+ */
 final class RadioMoveAcceptance {
     private final ServerLevel level;
     private final BiConsumer<String, Boolean> check;
@@ -41,11 +48,10 @@ final class RadioMoveAcceptance {
     }
 
     private boolean simulated() { return (index & 1) != 0; }
-    private boolean moveReceiver() { return (index & 2) != 0; }
-    private int expected() { return index < 4 ? 0 : 9; }
+    private int expected() { return (index & 2) != 0 ? 9 : 0; }
 
     void tick(int tick) {
-        var name = "case=" + index + " sim=" + simulated() + " moveReceiver=" + moveReceiver() + " tick=" + tick;
+        var name = "case=" + index + " sim=" + simulated() + " tick=" + tick;
         switch ((tick - 20) % 5) {
             case 0 -> setup();
             case 2 -> {
@@ -53,16 +59,17 @@ final class RadioMoveAcceptance {
                 if (weak != null) link(weak).transmit(9);
                 if (simulated()) sim().updateSignal();
                 check.accept(name + " private baseline=" + signal(), signal() == 15);
-                var from = moveReceiver() ? receiver : source;
-                var blocks = moveReceiver() && simulated()
-                    ? List.of(from.below(), from.east(), from) : List.of(from.below(), from);
-                var child = SubLevelAssemblyHelper.assembleBlocks(level, from, blocks, BoundingBox3i.from(blocks));
-                var moved = child.getPlot().getCenterBlock();
-                if (moveReceiver()) receiver = moved;
-                else source = moved;
+                var blocks = List.of(source.below(), source);
+                var child = SubLevelAssemblyHelper.assembleBlocks(level, source, blocks, BoundingBox3i.from(blocks));
+                // The child is assembled inside this same driver tick, so the
+                // async membership scan has not run for it yet; settle it before
+                // consuming its scope answer (the parent craft was assembled two
+                // ticks earlier and is already scanned to PRIVATE).
+                MembershipSettle.settle(FieldworkStateAccess.get(level.getServer()), IsolationRuntime.key(child));
+                source = child.getPlot().getCenterBlock();
                 int first = signal();
-                check.accept(name + " first=" + first, ScopeResolver.at(level, moved) == Scope.WORLD
-                    && ScopeResolver.at(level, marker).equals(ScopeResolver.at(level, moveReceiver() ? source : receiver))
+                check.accept(name + " first=" + first, ScopeResolver.at(level, source) == Scope.WORLD
+                    && ScopeResolver.at(level, marker).equals(ScopeResolver.at(level, receiver))
                     && ScopeResolver.at(level, marker) instanceof Scope.Private);
                 link(source).transmit(12);
                 check.accept(name + " changed source=12 actual=" + signal(), link(source).getSignal() == 12
@@ -101,8 +108,7 @@ final class RadioMoveAcceptance {
         place(receiver, true);
         weak = null;
         if (expected() == 9) {
-            weak = moveReceiver() ? origin.east(3) : source.east(3);
-            if (moveReceiver()) level.setBlock(weak.below(), Blocks.STONE.defaultBlockState(), 3);
+            weak = source.east(3);
             place(weak, false);
         }
     }

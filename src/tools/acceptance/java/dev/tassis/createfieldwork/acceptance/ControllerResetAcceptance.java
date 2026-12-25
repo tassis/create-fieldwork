@@ -119,14 +119,19 @@ final class ControllerResetAcceptance {
                 var unrelatedInput = controller(); var unrelatedId = ledger.issue(); ControllerDevice.write(unrelatedInput, unrelatedId);
                 failedGrid.setItem(0, unrelatedInput); failedMenu.slotsChanged(failedGrid);
                 failedMenu.clicked(0, 0, ClickType.PICKUP, actor);
-                check.accept("unrelated device unbind waits without mutating generation", ControllerReset.pending(failedMenu.getCarried()) &&
-                    unrelatedId.equals(ControllerDevice.read(failedMenu.getCarried())) && ledger.permits(unrelatedId, 1));
+                // Post-R1 (block-priority, no transaction guards): an unrelated
+                // device's unbind is not held by an earlier failed reset, so it
+                // commits on its own — the ID is revoked and the item goes ordinary.
+                check.accept("unrelated device unbind commits independently and revokes its ID",
+                    !ControllerReset.pending(failedMenu.getCarried()) && ControllerDevice.read(failedMenu.getCarried()) == null
+                    && ledger.revoked(unrelatedId));
                 actor.getInventory().setItem(slot, ItemStack.EMPTY); actor.setItemInHand(net.minecraft.world.InteractionHand.MAIN_HAND, pending);
                 pending.getItem().onItemUseFirst(pending, new net.minecraft.world.item.context.UseOnContext(actor, net.minecraft.world.InteractionHand.MAIN_HAND,
                     new net.minecraft.world.phys.BlockHitResult(net.minecraft.world.phys.Vec3.atCenterOf(table), net.minecraft.core.Direction.UP, table, false)));
                 check.accept("native use-first finishes repaired pending shift output with channels kept", !ControllerReset.pending(pending) && ControllerDevice.read(pending) == null &&
                     controller().get(AllDataComponents.LINKED_CONTROLLER_ITEMS).equals(pending.get(AllDataComponents.LINKED_CONTROLLER_ITEMS)));
-                check.accept("finishing one device does not clear unrelated pending cursor item", ControllerReset.pending(failedMenu.getCarried()) && unrelatedId.equals(ControllerDevice.read(failedMenu.getCarried())));
+                check.accept("finishing the failed device does not clear the unrelated committed cursor item",
+                    !failedMenu.getCarried().isEmpty() && failedMenu.getCarried().is(AllItems.LINKED_CONTROLLER.get()));
                 failedMenu.setCarried(ItemStack.EMPTY);
                 actor.getInventory().clearContent();
             }

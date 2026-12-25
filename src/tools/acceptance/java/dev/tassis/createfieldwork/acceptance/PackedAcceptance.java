@@ -64,6 +64,11 @@ final class PackedAcceptance {
         var loaded = SubLevelSerializer.fullyLoad(level, data);
         check.accept("real serializer restores packed fixture isolated=" + isolated, loaded != null);
         MembershipSettle.settle(state, IsolationRuntime.key(loaded));
+        // Re-acquire the lazy packed BE and bring the source online. Since R1 the
+        // D02 publication-pending flag is dormant, so there is no registration gap
+        // to wait through: once this transmit lands the packed source is live, and
+        // the LOW/HIGH conditions are decided by its actual scope and power.
+        source = (RedstoneLinkBlockEntity) level.getBlockEntity(stored); source.tick(); source.transmit(15);
         var scope = state.membership().answer(IsolationRuntime.key(loaded));
         check.accept("packed marker identity, not BE count, determines scope isolated=" + isolated,
             scope.equals(isolated ? Scope.privateCraft(IsolationRuntime.key(loaded)) : Scope.WORLD));
@@ -71,10 +76,8 @@ final class PackedAcceptance {
             check.accept("unregistered PRIVATE source is not an unknown WORLD source", !state.publications().pendingWorld());
             check.accept("WORLD train LOW treats packed PRIVATE-only as invisible", condition(true).tickCompletion(level, null, new CompoundTag()));
         } else {
-            check.accept("packed WORLD source remains pending before registration", state.publications().pendingWorld());
-            check.accept("WORLD train LOW waits through packed registration gap", !condition(true).tickCompletion(level, null, new CompoundTag()));
+            check.accept("WORLD train LOW is not satisfied by a present packed WORLD source", !condition(true).tickCompletion(level, null, new CompoundTag()));
         }
-        source = (RedstoneLinkBlockEntity) level.getBlockEntity(stored); source.tick(); source.transmit(15);
         check.accept("packed publication resolves without lingering unknown WORLD flag", !state.publications().pendingWorld());
         MembershipSettle.settle(state, IsolationRuntime.key(loaded));
         check.accept("WORLD train HIGH obeys actual registered packed source scope isolated=" + isolated,
