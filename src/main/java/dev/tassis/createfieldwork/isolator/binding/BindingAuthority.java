@@ -2,10 +2,7 @@ package dev.tassis.createfieldwork.isolator.binding;
 
 import dev.tassis.createfieldwork.isolator.smart.BrassIsolatorBlockEntity;
 import dev.tassis.createfieldwork.isolator.state.CraftKey;
-import dev.tassis.createfieldwork.isolator.lifecycle.TransitionCoordinator;
 import dev.tassis.createfieldwork.platform.FieldworkServerState;
-import dev.tassis.createfieldwork.isolator.state.IsolatorBlocks;
-import dev.tassis.createfieldwork.isolator.state.IsolationRegistry;
 import dev.tassis.createfieldwork.wireless.scope.Scope;
 import dev.tassis.createfieldwork.wireless.scope.ScopeResolver;
 import net.minecraft.core.BlockPos;
@@ -25,9 +22,6 @@ import java.util.UUID;
 public final class BindingAuthority {
     private record Location(ResourceKey<Level> dimension, BlockPos pos) {}
     public record Grant(CraftKey craft, BrassIsolatorBlockEntity witness, long generation, boolean conflict) {}
-    public record Candidate(Map<UUID, Grant> grants, Set<UUID> changedDevices) {
-        public Candidate { grants = Map.copyOf(grants); changedDevices = Set.copyOf(changedDevices); }
-    }
     private final FieldworkServerState state;
     private final Map<Location, BrassIsolatorBlockEntity> entries = new HashMap<>();
     private final Map<UUID, Grant> devices = new HashMap<>();
@@ -83,34 +77,8 @@ public final class BindingAuthority {
     }
     private void notifyChanged(Set<UUID> changed) {
         if (changed.isEmpty()) return;
-        if (state.transitions().active()) state.transitions().bindingDevices(changed);
-        else state.controllers().changedDevices(changed);
-    }
-    /** Cold reconstruction paired with the marker candidate version, before its final refresh. */
-    public Candidate candidate(Map<CraftKey, Set<BlockPos>> crafts, Set<TransitionCoordinator.Position> positions) {
-        state.checkThread();
-        for (var key : crafts.keySet()) {
-            var level = state.server().getLevel(key.dimension());
-            var craft = level == null ? null : dev.ryanhcode.sable.api.sublevel.SubLevelContainer.getContainer(level).getSubLevel(key.id());
-            if (craft instanceof dev.ryanhcode.sable.sublevel.ServerSubLevel loaded && !loaded.isRemoved()) {
-                for (var holder : loaded.getPlot().getLoadedChunks())
-                    for (var entity : holder.getChunk().getBlockEntities().values())
-                        if (entity instanceof BrassIsolatorBlockEntity be) entries.put(new Location(level.dimension(), be.getBlockPos()), be);
-                // Sable holding/packed loads may leave BE NBT unmaterialized.
-                // Resolve only the cold candidate marker positions, never on queries.
-                for (var pos : crafts.get(key))
-                    if (IsolatorBlocks.smart(level.getBlockState(pos)) &&
-                        level.getBlockEntity(pos) instanceof BrassIsolatorBlockEntity be)
-                        entries.put(new Location(level.dimension(), pos), be);
-            }
-        }
-        for (var position : positions) {
-            var level = state.server().getLevel(position.dimension());
-            if (level != null && level.hasChunkAt(position.pos()) && level.getBlockEntity(position.pos()) instanceof BrassIsolatorBlockEntity be)
-                entries.put(new Location(level.dimension(), be.getBlockPos()), be);
-        }
-        var changed = rebuildInternal();
-        return new Candidate(devices, changed);
+        // Reconcile and refresh the changed devices through the retained controller path.
+        state.controllers().changedDevices(changed);
     }
     public void trackChunk(ServerLevel level, net.minecraft.world.level.chunk.LevelChunk chunk) {
         state.checkThread();
@@ -118,20 +86,20 @@ public final class BindingAuthority {
             if (entity instanceof BrassIsolatorBlockEntity be) entries.put(new Location(level.dimension(), be.getBlockPos()), be);
         rebuild();
     }
-    public Scope scope(UUID id, ServerLevel source, TransitionCoordinator.View view) {
+    public Scope scope(UUID id, ServerLevel source) {
         state.checkThread();
         if (source == null) return Scope.PENDING;
-        var grant = view == null ? devices.get(id) : view.grants().get(id);
+        var grant = devices.get(id);
         if (grant == null || grant.conflict || !grant.craft.dimension().equals(source.dimension()) ||
             !state.bindingRevocations().permits(id, grant.generation) || !grant.craft.equals(grant.witness.currentCraft()) ||
             !grant.craft.id().equals(grant.witness.instanceStamp()) || grant.witness.grantGeneration(id) != grant.generation) return Scope.PENDING;
-        if ((view == null || !view.candidates().containsKey(grant.craft)) &&
-            state.registry().snapshot(grant.craft).status() != IsolationRegistry.Status.READY) return Scope.PENDING;
-        Scope target = ScopeResolver.craft(source, grant.craft, view);
-        return target instanceof Scope.Private ? target : Scope.PENDING;
+        // The verified-membership cache is the sole craft authority (design §5);
+        // an unverified or un-begun craft answers PENDING and fails closed.
+        Scope target = ScopeResolver.craft(source, grant.craft);
+        return target instanceof Scope.Private privateScope ? privateScope : Scope.PENDING;
     }
     public CraftKey target(UUID id, ServerLevel source) {
-        var scope = scope(id, source, null);
+        var scope = scope(id, source);
         return scope instanceof Scope.Private privateScope ? privateScope.craft() : null;
     }
     private static boolean sameTarget(Grant a, Grant b) {

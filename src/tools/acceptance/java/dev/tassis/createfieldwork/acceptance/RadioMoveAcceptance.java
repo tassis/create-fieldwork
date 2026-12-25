@@ -61,9 +61,9 @@ final class RadioMoveAcceptance {
                 if (moveReceiver()) receiver = moved;
                 else source = moved;
                 int first = signal();
-                check.accept(name + " first=" + first, ScopeResolver.at(level, moved, null) == Scope.WORLD
-                    && ScopeResolver.at(level, marker, null).equals(ScopeResolver.at(level, moveReceiver() ? source : receiver, null))
-                    && ScopeResolver.at(level, marker, null) instanceof Scope.Private);
+                check.accept(name + " first=" + first, ScopeResolver.at(level, moved) == Scope.WORLD
+                    && ScopeResolver.at(level, marker).equals(ScopeResolver.at(level, moveReceiver() ? source : receiver))
+                    && ScopeResolver.at(level, marker) instanceof Scope.Private);
                 link(source).transmit(12);
                 check.accept(name + " changed source=12 actual=" + signal(), link(source).getSignal() == 12
                     && (signal() == 15 || signal() == expected() || signal() == 0));
@@ -76,8 +76,7 @@ final class RadioMoveAcceptance {
                 check.accept(name + " changed source=14 actual=" + signal(), signal() == expected());
             }
             case 4 -> {
-                check.accept(name + " stable=" + signal(), signal() == expected()
-                    && FieldworkStateAccess.get(level.getServer()).transitions().failedTokens().isEmpty());
+                check.accept(name + " stable=" + signal(), signal() == expected());
                 index++;
             }
         }
@@ -143,7 +142,7 @@ final class RadioMoveAcceptance {
     private int signal() {
         if (level.getBlockEntity(receiver) == null) {
             throw new AssertionError("missing receiver " + receiver + " " + level.getBlockState(receiver)
-                + " floor=" + level.getBlockState(receiver.below()) + " scope=" + ScopeResolver.at(level, receiver, null));
+                + " floor=" + level.getBlockState(receiver.below()) + " scope=" + ScopeResolver.at(level, receiver));
         }
         return simulated() ? sim().receivedSignal : link(receiver).getReceivedSignal();
     }

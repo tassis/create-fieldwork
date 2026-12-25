@@ -135,7 +135,7 @@ final class ControllerInputSessions {
             for (Object object : new ArrayList<>(entries)) {
                 if (object instanceof ControllerEndpoint endpoint
                     && object instanceof IRedstoneLinkable link
-                    && sources.scope(level, endpoint, null) == Scope.PENDING) {
+                    && sources.scope(level, endpoint) == Scope.PENDING) {
                     changed = changed.union(sources.reconcileOne(level, link));
                 }
             }

@@ -5,7 +5,6 @@ import com.simibubi.create.AllItems;
 import com.simibubi.create.content.redstone.link.controller.LecternControllerBlockEntity;
 import dev.tassis.createfieldwork.controller.reset.ControllerReset;
 import dev.tassis.createfieldwork.isolator.binding.ControllerDevice;
-import dev.tassis.createfieldwork.isolator.lifecycle.TransitionCoordinator;
 import dev.tassis.createfieldwork.platform.FieldworkServerState;
 import dev.tassis.createfieldwork.wireless.scope.Scope;
 import dev.tassis.createfieldwork.wireless.scope.ScopeResolver;
@@ -39,7 +38,7 @@ final class ControllerSourceValidation {
             && (before.lectern() == null || before.lecternEntity().get() == after.lecternEntity().get());
     }
 
-    Scope scope(ServerLevel level, ControllerEndpoint endpoint, TransitionCoordinator.View view) {
+    Scope scope(ServerLevel level, ControllerEndpoint endpoint) {
         var source = endpoint.fieldwork$source();
         if (source == null) {
             return Scope.PENDING;
@@ -83,7 +82,7 @@ final class ControllerSourceValidation {
         }
 
         if (managed) {
-            return managedScope(level, actor, source, view);
+            return managedScope(level, actor, source);
         }
 
         if (ordinaryHand) {
@@ -101,7 +100,7 @@ final class ControllerSourceValidation {
         if (block.isRemoved() || !lectern.isUsedBy(actor)) {
             return Scope.PENDING;
         }
-        return ScopeResolver.at(level, source.lectern(), view);
+        return ScopeResolver.at(level, source.lectern());
     }
 
     private static boolean pendingReset(ServerLevel level, net.minecraft.server.level.ServerPlayer actor,
@@ -125,7 +124,7 @@ final class ControllerSourceValidation {
     }
 
     private Scope managedScope(ServerLevel level, net.minecraft.server.level.ServerPlayer actor,
-                               ControllerSources.Source source, TransitionCoordinator.View view) {
+                               ControllerSources.Source source) {
         if (actor.isSpectator()) {
             return Scope.PENDING;
         }
@@ -161,6 +160,6 @@ final class ControllerSourceValidation {
             return Scope.PENDING;
         }
 
-        return state.bindings().scope(source.device(), level, view);
+        return state.bindings().scope(source.device(), level);
     }
 }

@@ -17,7 +17,7 @@ import dev.tassis.createfieldwork.isolator.binding.ControllerDevice;
 import dev.tassis.createfieldwork.isolator.smart.BrassIsolatorBlockEntity;
 import dev.tassis.createfieldwork.isolator.lifecycle.IsolationRuntime;
 import dev.tassis.createfieldwork.controller.reset.ControllerReset;
-import dev.tassis.createfieldwork.isolator.state.IsolationRegistry;
+import dev.tassis.createfieldwork.isolator.state.VerifiedMembership;
 import dev.tassis.createfieldwork.platform.registry.FieldworkContent;
 import dev.tassis.createfieldwork.platform.FieldworkStateAccess;
 import net.minecraft.core.BlockPos;
@@ -121,8 +121,9 @@ final class BindingPersistenceAcceptance {
         }
         MembershipSettle.settle(state, IsolationRuntime.key(craft));
         check.accept("production ledger retains active issued generation", ledger.permits(device, 1));
-        check.accept("force-loaded craft reaches READY with all three actual markers", state.registry().snapshot(IsolationRuntime.key(craft)).status() ==
-            IsolationRegistry.Status.READY && state.registry().snapshot(IsolationRuntime.key(craft)).positions().size() == 3);
+        check.accept("force-loaded craft settles PRIVATE with all three actual markers",
+            state.membership().stateOf(IsolationRuntime.key(craft)) == VerifiedMembership.State.PRIVATE
+                && state.membership().positions(IsolationRuntime.key(craft)).size() == 3);
         check.accept("force-loaded valid issued device reconstructs usable authority", IsolationRuntime.key(craft).equals(state.bindings().target(device, level)));
         check.accept("production ledger retains revoked generation across save", ledger.revoked(revoked) && !ledger.permits(revoked, 1));
         for (int x : new int[]{1, 34}) {

@@ -44,16 +44,6 @@ import java.util.UUID;
 public final class VerifiedMembership {
     public enum State { ABSENT, UNVERIFIED, WORLD, PRIVATE }
 
-    /** Observability seam; the production default is a no-op collector. */
-    public interface Listener {
-        void count(String name);
-        void event(String name, Map<String, Object> fields);
-        Listener NOOP = new Listener() {
-            @Override public void count(String name) {}
-            @Override public void event(String name, Map<String, Object> fields) {}
-        };
-    }
-
     static final int REVALIDATE_INTERVAL = 200; // §4 cadence backstop (M)
     static final int GUARD_TICKS = 1;           // §11.2 materialization guard
     static final int SCAN_BUDGET_PER_TICK = 16; // amortized post-tick loop
@@ -77,16 +67,12 @@ public final class VerifiedMembership {
     private final LinkedHashSet<UUID> scanQueue = new LinkedHashSet<>();
     private final LinkedHashSet<UUID> revalidateQueue = new LinkedHashSet<>();
     private final TreeMap<Integer, LinkedHashSet<UUID>> coverageRetries = new TreeMap<>();
-    private Listener listener = Listener.NOOP;
+    private final LinkedHashSet<CraftKey> refreshQueued = new LinkedHashSet<>();
     private boolean begun;
     private int tick;
 
     public VerifiedMembership(FieldworkServerState state) {
         this.state = state;
-    }
-
-    public void setListener(Listener listener) {
-        this.listener = listener == null ? Listener.NOOP : listener;
     }
 
     /** True once {@link #begin(MinecraftServer)} registered observers; the query flip requires this. */
@@ -108,19 +94,19 @@ public final class VerifiedMembership {
                     entry.dimension = added.getLevel().dimension();
                     entry.materializedAt = tick;
                     invalidate(entry, added.getUniqueId());
-                    event("observer.added", "craft", shortId(added.getUniqueId()), "tick", tick);
                 }
                 @Override public void onSubLevelRemoved(SubLevel removed, SubLevelRemovalReason reason) {
                     var uuid = removed.getUniqueId();
+                    var dropped = entries.get(uuid);
+                    if (dropped != null) {
+                        scopeChanged(new CraftKey(dropped.dimension, uuid), dropped.state, State.ABSENT);
+                    }
                     entries.remove(uuid);
                     scanQueue.remove(uuid);
                     revalidateQueue.remove(uuid);
-                    event("observer.removed", "craft", shortId(uuid),
-                        "reason", String.valueOf(reason), "tick", tick);
                 }
             });
         }
-        event("observer.begun", "tick", tick);
     }
 
     /** O(1) answer; the first query for an unseen craft materializes a scan (restart recovery). */
@@ -128,21 +114,16 @@ public final class VerifiedMembership {
         var entry = entries.get(key.id());
         if (entry == null) {
             entry = materialize(key);
-            if (entry == null) { count("answer.absent"); return Scope.PENDING; }
+            if (entry == null) return Scope.PENDING;
         }
         return switch (entry.state) {
-            case ABSENT -> { count("answer.absent"); yield Scope.PENDING; }
-            case UNVERIFIED -> { count("answer.unverified"); yield Scope.PENDING; }
+            case ABSENT -> Scope.PENDING;
+            case UNVERIFIED -> Scope.PENDING;
             case WORLD -> {
-                count("answer.world");
-                if (tick - entry.lastRevalidated >= REVALIDATE_INTERVAL && revalidateQueue.add(key.id())) {
-                    count("revalidate.enqueued");
-                    event("revalidate.enqueued", "craft", shortId(key.id()), "tick", tick,
-                        "sinceRevalidated", tick - entry.lastRevalidated);
-                }
+                if (tick - entry.lastRevalidated >= REVALIDATE_INTERVAL) revalidateQueue.add(key.id());
                 yield Scope.WORLD;
             }
-            case PRIVATE -> { count("answer.private"); yield Scope.privateCraft(key); }
+            case PRIVATE -> Scope.privateCraft(key);
         };
     }
 
@@ -156,8 +137,6 @@ public final class VerifiedMembership {
         entry.materializedAt = tick;
         entries.put(key.id(), entry);
         scanQueue.add(key.id());
-        count("materialize.query");
-        event("materialize.query", "craft", shortId(key.id()), "tick", tick);
         return entry;
     }
 
@@ -169,20 +148,18 @@ public final class VerifiedMembership {
         if (craft == null) return; // no membership claim keys on this position
         var entry = entries.get(craft.getUniqueId());
         if (entry == null || entry.state == State.ABSENT) return;
-        var before = entry.state;
         invalidate(entry, craft.getUniqueId());
-        count("marker.invalidate");
-        event("marker.invalidate", "craft", shortId(craft.getUniqueId()), "pos", pos.toString(),
-            "present", present, "from", before.name(), "tick", tick);
     }
 
     private void invalidate(Entry entry, UUID uuid) {
+        var before = entry.state;
         entry.state = State.UNVERIFIED;
         entry.positions = Set.of();
         entry.settledAt = -1;
         entry.absentSince = -1;
         entry.deferredReason = "";
         scanQueue.add(uuid);
+        scopeChanged(new CraftKey(entry.dimension, uuid), before, State.UNVERIFIED);
     }
 
     public void postTick() {
@@ -200,7 +177,7 @@ public final class VerifiedMembership {
             if (entry == null) continue;
             var craft = resolve(uuid, entry);
             if (craft == null) { if (!orphan(uuid, entry)) scanQueue.add(uuid); continue; }
-            scan(entry, craft, uuid, "scheduled");
+            scan(entry, craft, uuid);
         }
         for (var uuid : List.copyOf(revalidateQueue)) {
             if (budget-- <= 0) break;
@@ -209,9 +186,42 @@ public final class VerifiedMembership {
             if (entry == null || entry.state != State.WORLD) continue;
             var craft = resolve(uuid, entry);
             if (craft == null) { if (!orphan(uuid, entry)) scanQueue.add(uuid); continue; }
-            scan(entry, craft, uuid, "revalidate");
-            count("revalidate.run");
+            scan(entry, craft, uuid);
         }
+        drainRefresh();
+    }
+
+    /** §4: batch the refresh work queued by scope-affecting state changes into one post-tick pass. */
+    private void drainRefresh() {
+        if (refreshQueued.isEmpty()) return;
+        var levels = new HashSet<ResourceKey<Level>>();
+        var crafts = new HashSet<CraftKey>();
+        for (var key : refreshQueued) {
+            levels.add(key.dimension());
+            crafts.add(key);
+        }
+        refreshQueued.clear();
+        var scope = state.refresh().affected(levels, crafts, Set.of());
+        if (!scope.isEmpty()) state.refresh().refresh(scope);
+    }
+
+    /**
+     * §4 refresh seam: a scope-affecting entry state change re-keys the D02
+     * visibility epoch and queues one batched WirelessRefresh for the post-tick
+     * loop. No-op churn (UNVERIFIED↔UNVERIFIED) keeps the PENDING answer and
+     * never queues.
+     */
+    private void scopeChanged(CraftKey key, State from, State to) {
+        if (from == to || key.dimension() == null) return;
+        state.invalidateVisibility();
+        refreshQueued.add(key);
+    }
+
+    /** Re-trigger derived marker visuals after a PRIVATE publication (design §4). */
+    private void visuals(CraftKey key, Entry entry) {
+        var level = state.server().getLevel(key.dimension());
+        if (level == null) return;
+        for (var pos : entry.positions) state.visuals().update(level, pos);
     }
 
     /** Backstop sweep for entries whose UUID left the container without an observer remove. */
@@ -238,9 +248,6 @@ public final class VerifiedMembership {
         try {
             return SubLevelContainer.getContainer(level);
         } catch (RuntimeException error) {
-            count("container.unavailable");
-            event("container.unavailable", "dimension", String.valueOf(level.dimension()),
-                "error", String.valueOf(error));
             return null;
         }
     }
@@ -250,21 +257,19 @@ public final class VerifiedMembership {
             entry.absentSince = tick;
             var before = entry.state;
             entry.state = State.ABSENT;
-            count("orphan.started");
-            event("orphan.started", "craft", shortId(uuid), "tick", tick, "from", before.name());
+            scopeChanged(new CraftKey(entry.dimension, uuid), before, State.ABSENT);
             return false;
         }
         if (tick - entry.absentSince >= ORPHAN_AFTER_TICKS) {
             entries.remove(uuid);
-            count("orphan.dropped");
-            event("orphan.dropped", "craft", shortId(uuid), "tick", tick,
-                "state", entry.state.name(), "hadPositions", entry.positions.size());
             return true;
         }
         return false;
     }
 
-    private void scan(Entry entry, ServerSubLevel craft, UUID uuid, String reason) {
+    private void scan(Entry entry, ServerSubLevel craft, UUID uuid) {
+        var key = new CraftKey(entry.dimension, uuid);
+        var before = entry.state;
         var markers = IsolationRuntime.markers(craft);
         if (!markers.isEmpty()) {
             entry.state = State.PRIVATE;
@@ -272,21 +277,18 @@ public final class VerifiedMembership {
             entry.settledAt = tick;
             entry.lastRevalidated = tick;
             entry.deferredReason = "";
-            count("publish.private");
-            event("publish.private", "craft", shortId(uuid), "positions", markers.size(),
-                "reason", reason, "tick", tick);
+            scopeChanged(key, before, State.PRIVATE);
+            visuals(key, entry);
             return;
         }
         var coverage = coverage(craft);
         if (entry.state == State.WORLD && coverage != Coverage.FULL) {
             // §4 invalidation: a WORLD claim whose coverage basis is lost fails closed.
-            count("coverage.lost-demote");
-            event("coverage.lost-demote", "craft", shortId(uuid), "coverage", coverage.name(),
-                "reason", reason, "tick", tick);
             entry.state = State.UNVERIFIED;
             entry.positions = Set.of();
             entry.deferredReason = "";
             scanQueue.add(uuid);
+            scopeChanged(key, State.WORLD, State.UNVERIFIED);
             return;
         }
         boolean guardOk = entry.materializedAt >= 0 && tick - entry.materializedAt >= GUARD_TICKS;
@@ -296,9 +298,7 @@ public final class VerifiedMembership {
             entry.settledAt = tick;
             entry.lastRevalidated = tick;
             entry.deferredReason = "";
-            count("publish.world");
-            event("publish.world", "craft", shortId(uuid), "reason", reason,
-                "coverage", coverage.name(), "guardDelta", tick - entry.materializedAt, "tick", tick);
+            scopeChanged(key, before, State.WORLD);
             return;
         }
         boolean guard = coverage == Coverage.FULL;
@@ -308,13 +308,7 @@ public final class VerifiedMembership {
 
     /** S1 input (b): guard deferrals retry next tick; unconfirmable coverage backs off to the cadence bound. */
     private void defer(Entry entry, UUID uuid, String reason, int delay) {
-        count("scan.deferred");
-        count(reason.startsWith("coverage") ? "defer.coverage" : "defer.guard");
-        if (!reason.equals(entry.deferredReason)) {
-            event("scan.deferred", "craft", shortId(uuid), "reason", reason, "delay", delay,
-                "guardDelta", entry.materializedAt < 0 ? -1 : tick - entry.materializedAt, "tick", tick);
-            entry.deferredReason = reason;
-        }
+        if (!reason.equals(entry.deferredReason)) entry.deferredReason = reason;
         coverageRetries.computeIfAbsent(tick + delay, key -> new LinkedHashSet<>()).add(uuid);
     }
 
@@ -328,31 +322,33 @@ public final class VerifiedMembership {
      */
     private Coverage coverage(ServerSubLevel craft) {
         var box = craft.getPlot().getBoundingBox();
-        if (box == null) {
-            count("coverage.undetermined");
-            return Coverage.UNDETERMINED;
-        }
+        if (box == null) return Coverage.UNDETERMINED;
         var loaded = new HashSet<ChunkPos>();
         for (var holder : craft.getPlot().getLoadedChunks()) loaded.add(holder.getPos());
         int x0 = Math.floorDiv(box.minX(), 16), x1 = Math.floorDiv(box.maxX(), 16);
         int z0 = Math.floorDiv(box.minZ(), 16), z1 = Math.floorDiv(box.maxZ(), 16);
         long span = (long) (x1 - x0 + 1) * (z1 - z0 + 1);
-        if (span > 65536) {
-            count("coverage.range-cap");
-            return Coverage.PARTIAL;
-        }
+        if (span > 65536) return Coverage.PARTIAL;
         for (int x = x0; x <= x1; x++) for (int z = z0; z <= z1; z++)
-            if (!loaded.contains(new ChunkPos(x, z))) {
-                count("coverage.partial");
-                return Coverage.PARTIAL;
-            }
-        count("coverage.full");
+            if (!loaded.contains(new ChunkPos(x, z))) return Coverage.PARTIAL;
         return Coverage.FULL;
     }
 
     public State stateOf(CraftKey key) {
         var entry = entries.get(key.id());
         return entry == null ? State.ABSENT : entry.state;
+    }
+
+    /** True when pos is a marker currently indexed by a PRIVATE craft (visual authority). */
+    public boolean indexed(CraftKey key, BlockPos pos) {
+        var entry = entries.get(key.id());
+        return entry != null && entry.state == State.PRIVATE && entry.positions.contains(pos);
+    }
+
+    /** Read-only marker-index snapshot; constant-time, never scans blocks. */
+    public Set<BlockPos> positions(CraftKey key) {
+        var entry = entries.get(key.id());
+        return entry == null ? Set.of() : Set.copyOf(entry.positions);
     }
 
     public int entryCount() {
@@ -373,21 +369,11 @@ public final class VerifiedMembership {
         scanQueue.clear();
         revalidateQueue.clear();
         coverageRetries.clear();
+        refreshQueued.clear();
         begun = false;
     }
 
     static String shortId(UUID uuid) {
         return uuid == null ? "-" : uuid.toString().substring(0, 8);
-    }
-
-    private void count(String name) {
-        listener.count(name);
-    }
-
-    private void event(String name, Object... keyValues) {
-        if (listener == Listener.NOOP) return;
-        var fields = new LinkedHashMap<String, Object>();
-        for (int i = 0; i + 1 < keyValues.length; i += 2) fields.put(String.valueOf(keyValues[i]), keyValues[i + 1]);
-        listener.event(name, fields);
     }
 }

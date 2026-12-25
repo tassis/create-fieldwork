@@ -45,7 +45,7 @@ public final class BindingInteractions {
 
         var state = FieldworkStateAccess.get(actor.server);
         var key = be.currentCraft();
-        if (key == null || !(ScopeResolver.craft(level, key, null) instanceof Scope.Private)) {
+        if (key == null || !(ScopeResolver.craft(level, key) instanceof Scope.Private)) {
             message(actor, "unavailable");
             return false;
         }
@@ -70,32 +70,30 @@ public final class BindingInteractions {
 
         var devices = id == null ? java.util.Set.<UUID>of() : java.util.Set.of(id);
         var change = state.controllers().bindingChange(actor.getUUID(), devices);
-        var coordinator = state.transitions();
-        coordinator.beginBinding(level, java.util.List.of(be.getBlockPos()), change);
-        boolean success = false;
-        try {
-            coordinator.bindingAffected(change);
-            state.controllers().invalidatePlayer(actor);
-            boolean issued = id == null || ledger.revoked(id);
-            if (issued) {
-                id = ledger.issue();
-            }
-            try {
-                be.grant(key, id, ledger.generation(id));
-            } catch (RuntimeException error) {
-                if (issued) {
-                    ledger.revoke(id);
-                }
-                state.bindings().rebuild();
-                throw error;
-            }
-            ControllerDevice.write(item, id);
-            actor.getInventory().setChanged();
-            actor.containerMenu.broadcastChanges();
-            success = true;
-        } finally {
-            coordinator.end("binding", success);
+        // Authorization fence: revoke input on the affected networks before the
+        // grant lands (design §4: binding changes revoke input first).
+        state.invalidateVisibility();
+        state.refresh().refresh(change.networks());
+        state.controllers().invalidatePlayer(actor);
+        boolean issued = id == null || ledger.revoked(id);
+        if (issued) {
+            id = ledger.issue();
         }
+        try {
+            be.grant(key, id, ledger.generation(id));
+        } catch (RuntimeException error) {
+            if (issued) {
+                ledger.revoke(id);
+            }
+            state.bindings().rebuild();
+            throw error;
+        }
+        ControllerDevice.write(item, id);
+        actor.getInventory().setChanged();
+        actor.containerMenu.broadcastChanges();
+        // Post-mutation: rebuild device authority; a changed device set
+        // reconciles and refreshes through the retained controller retry ledger.
+        state.bindings().rebuild();
         boolean committed = key.equals(state.bindings().target(id, level));
         message(actor, committed ? "bound" : "unavailable");
         return committed;
@@ -114,35 +112,23 @@ public final class BindingInteractions {
             message(actor, "unavailable");
             return false;
         }
-        // A failed result must not start overlapping retries, or become ordinary
-        // merely because its actor moved away from the retained position barrier.
-        if (!state.transitions().failedTokens().isEmpty()) {
-            message(actor, "unavailable");
-            return false;
-        }
-        if (state.transitions().blocked(actor.serverLevel(), actor.blockPosition(), null)) {
-            message(actor, "unavailable");
-            return false;
-        }
         var devices = id == null ? java.util.Set.<java.util.UUID>of() : java.util.Set.of(id);
         var change = state.controllers().bindingChange(actor.getUUID(), devices);
         state.controllers().requireRelease(actor);
-        var coordinator = state.transitions();
-        coordinator.beginBinding(actor.serverLevel(), java.util.List.of(actor.blockPosition()), change);
-        boolean success = false;
-        try {
-            coordinator.bindingAffected(change);
-            if (id != null) {
-                state.bindingRevocations().revoke(id);
-                state.bindings().rebuild();
-            }
-            state.controllers().invalidatePlayer(actor);
-            success = true;
-        } finally {
-            coordinator.end("binding", success);
+        // Authorization fence: revoke input on the affected networks before the
+        // revocation lands (design §4: binding changes revoke input first).
+        state.invalidateVisibility();
+        state.refresh().refresh(change.networks());
+        if (id != null) {
+            state.bindingRevocations().revoke(id);
         }
-        if (coordinator.blocked(actor.serverLevel(), actor.blockPosition(), null)
-            || id != null && !state.bindingRevocations().revoked(id)) {
+        state.controllers().invalidatePlayer(actor);
+        if (id != null) {
+            // Rebuild device authority; a changed device set reconciles and
+            // refreshes through the retained controller retry ledger.
+            state.bindings().rebuild();
+        }
+        if (id != null && !state.bindingRevocations().revoked(id)) {
             return false;
         }
         message(actor, "unbound");

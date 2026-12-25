@@ -66,10 +66,12 @@ final class RestartAcceptance {
         var state = FieldworkStateAccess.get(level.getServer());
         for (var craft : java.util.List.of(a, b)) {
             check.accept(phase + " actual craft spans at least three plot chunks", craft.getPlot().getLoadedChunks().size() >= 3);
-            var snapshot = state.registry().snapshot(IsolationRuntime.key(craft));
-            check.accept(phase + " main registry reconstructs both actual markers", snapshot.positions().size() == 2);
-            check.accept(phase + " same saved craft remains private", state.registry().scope(IsolationRuntime.key(craft)).equals(Scope.privateCraft(IsolationRuntime.key(craft))));
-            for (var marker : snapshot.positions()) check.accept(phase + " marker visual normalized ACTIVE", level.getBlockState(marker).getValue(IsolatorBlock.ACTIVE));
+            var key = IsolationRuntime.key(craft);
+            MembershipSettle.settle(state, key);
+            var positions = state.membership().positions(key);
+            check.accept(phase + " membership reconstructs both actual markers", positions.size() == 2);
+            check.accept(phase + " same saved craft remains private", state.membership().answer(key).equals(Scope.privateCraft(key)));
+            for (var marker : positions) check.accept(phase + " marker visual normalized ACTIVE", level.getBlockState(marker).getValue(IsolatorBlock.ACTIVE));
         }
         BlockPos storedA = BlockPos.of(metadata.get("storedA").getAsLong());
         BlockPos storedB = BlockPos.of(metadata.get("storedB").getAsLong());
@@ -77,7 +79,6 @@ final class RestartAcceptance {
         signal(phase + " normal ticks preserve internal A15", storedA.offset(35, 0, 0), 15);
         signal(phase + " private A cannot feed private B", storedB.offset(35, 0, 0), 0);
         signal(phase + " private A cannot feed world", new BlockPos(0, 120, 8), 0);
-        check.accept(phase + " normal multi-chunk load leaves no failed tokens", state.transitions().failedTokens().isEmpty());
         if (phase.equals("seed")) Files.writeString(Path.of("restart-main.json"), metadata.toString());
         return true;
     }

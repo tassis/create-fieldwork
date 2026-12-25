@@ -35,7 +35,7 @@ public abstract class RedstoneLinkNetworkMixin {
         boolean range = upstream.call(a, b); // preserve the audited Sable redirect exactly once
         if (!(level instanceof ServerLevel server)) return range;
         var state = FieldworkStateAccess.get(server.getServer());
-        return range && ScopeResolver.pair(server, a, b, state.refresh().currentView());
+        return range && ScopeResolver.pair(server, a, b);
     }
 
     @WrapOperation(method = "updateNetworkOf", at = @At(value = "INVOKE", target =
@@ -48,7 +48,7 @@ public abstract class RedstoneLinkNetworkMixin {
         var refresh = FieldworkStateAccess.get(server.getServer()).refresh();
         // A cold refresh evaluates every receiver separately. Broadcasting this
         // anchor's aggregate would give nearby receivers out-of-range sources.
-        return range && !refresh.targeted() && ScopeResolver.pair(server, a, b, refresh.currentView());
+        return range && !refresh.targeted() && ScopeResolver.pair(server, a, b);
     }
 
     @Inject(method = "updateNetworkOf", at = @At("RETURN"), require = 1, allow = 1)

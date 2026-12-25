@@ -419,7 +419,8 @@ final class BindingAcceptance {
             // Removing final brass entry retains ordinary privacy but revokes availability.
             var smartPosition = smart.getBlockPos();
             RefreshMetrics.measure(() -> level.removeBlock(smartPosition, false));
-            check.accept("ordinary marker still keeps A private", state.registry().scope(IsolationRuntime.key(a)).equals(Scope.privateCraft(IsolationRuntime.key(a))));
+            MembershipSettle.settle(state, IsolationRuntime.key(a));
+            check.accept("ordinary marker still keeps A private", state.membership().answer(IsolationRuntime.key(a)).equals(Scope.privateCraft(IsolationRuntime.key(a))));
             signal("final brass removal withdraws A before returning", inside, 0);
             var liveSim = (AbstractLinkedReceiverBlockEntity) level.getBlockEntity(stored.east(6));
             check.accept("final brass removal clears current Simulated contribution cached=" + simulated.receivedSignal +
@@ -569,7 +570,6 @@ final class BindingAcceptance {
                 if (!replacement.isRemoved()) level.removePlayerImmediately(replacement, Entity.RemovalReason.DISCARDED);
                 nextTransport.embedded.finishAndReleaseAll();
             }
-            check.accept("binding mutations leave no failed tokens", state.transitions().failedTokens().isEmpty());
         } finally {
             input(actor, false); LinkedControllerServerHandler.tick(level);
             level.removePlayerImmediately(actor, Entity.RemovalReason.DISCARDED); transport.embedded.finishAndReleaseAll();

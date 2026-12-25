@@ -4,8 +4,8 @@ import com.simibubi.create.Create;
 import com.simibubi.create.content.redstone.link.IRedstoneLinkable;
 import com.simibubi.create.content.redstone.link.LinkBehaviour;
 import dev.simulated_team.simulated.content.blocks.redstone.AbstractLinkedReceiverBlockEntity;
-import dev.tassis.createfieldwork.isolator.lifecycle.TransitionCoordinator;
 import dev.tassis.createfieldwork.isolator.state.CraftKey;
+import dev.tassis.createfieldwork.isolator.state.MarkerPosition;
 import dev.tassis.createfieldwork.isolator.lifecycle.IsolationRuntime;
 import dev.tassis.createfieldwork.controller.routing.ControllerEndpoint;
 import dev.ryanhcode.sable.Sable;
@@ -23,7 +23,12 @@ import java.util.HashMap;
 import java.util.HashSet;
 import java.util.Map;
 
-/** Cold-path endpoint refresh; final-view permission is consumed by one exact upstream entry call. */
+/**
+ * Cold-path endpoint refresh. Since R1 there are no final-view permits: scope
+ * answers come solely from the verified-membership cache, and a reentrant
+ * request queues its scope for the running pass loop (bounded by the 8-pass
+ * stabilization budget) instead of throwing.
+ */
 public final class WirelessRefresh {
     /** Only Fieldwork's pass budget, never an exception from an upstream receiver. */
     public static final class Unstable extends IllegalStateException {
@@ -31,14 +36,12 @@ public final class WirelessRefresh {
             super("Fieldwork refresh did not stabilize after 8 passes");
         }
     }
-    private record Permit(Object endpoint, TransitionCoordinator.View view) {}
-    private record Frame(TransitionCoordinator.View view, boolean targeted) {}
     private final FieldworkServerState state;
     private final CreateReceiverRefreshPass createPass = new CreateReceiverRefreshPass();
     private final SimulatedReceiverRefreshPass simulatedPass = new SimulatedReceiverRefreshPass();
-    private final Deque<Frame> calls = new ArrayDeque<>();
+    private final Deque<Boolean> targetedStack = new ArrayDeque<>();
     private final Map<ResourceKey<Level>, Set<BlockPos>> simulatedPositions = new HashMap<>();
-    private Permit permit;
+    private Object target;
     private boolean refreshing;
     private boolean dirty;
     private RefreshScope pending = RefreshScope.none();
@@ -47,39 +50,29 @@ public final class WirelessRefresh {
         this.state = state;
     }
 
+    /** Marks one upstream entry call as the targeted evaluation its refresh pass requested. */
     public void enter(ServerLevel level, Object endpoint) {
         state.checkThread();
 
-        boolean targeted = permit != null && permit.endpoint == endpoint;
-        var granted = targeted ? permit.view : null;
-        if (targeted) {
-            permit = null;
+        boolean wasTargeted = target != null && target == endpoint;
+        if (wasTargeted) {
+            target = null;
         } else if (refreshing) {
             dirty = true; // a callback may overwrite an already refreshed receiver
             pending = pending.union(network(level, endpoint));
         }
 
-        calls.push(new Frame(granted, targeted));
+        targetedStack.push(wasTargeted);
     }
 
     public void exit() {
         state.checkThread();
-        calls.pop();
-    }
-
-    public TransitionCoordinator.View currentView() {
-        state.checkThread();
-        return calls.isEmpty() ? null : calls.peek().view;
+        targetedStack.pop();
     }
 
     public boolean targeted() {
         state.checkThread();
-        return !calls.isEmpty() && calls.peek().targeted;
-    }
-
-    public boolean inProgress() {
-        state.checkThread();
-        return refreshing;
+        return !targetedStack.isEmpty() && targetedStack.peek();
     }
 
     public void remember(AbstractLinkedReceiverBlockEntity receiver) {
@@ -133,27 +126,24 @@ public final class WirelessRefresh {
             AbstractLinkedReceiverBlockEntity.class.isAssignableFrom(block.getBlockEntityClass());
     }
 
-    public void refresh(TransitionCoordinator.View view) {
+    /** Explicit full refresh for callers without an affected footprint (e.g. test setup). */
+    public void refresh() {
         RefreshScope all = RefreshScope.none();
         for (var level : state.server().getAllLevels()) {
             all = all.union(RefreshScope.level(level.dimension()));
         }
-
-        refresh(view, all); // explicit full refresh for callers without an affected footprint (e.g. test setup)
+        refresh(all, Set.of());
     }
 
-    public void refresh(TransitionCoordinator.View view, RefreshScope scope) {
-        refresh(view, scope, Set.of());
+    public void refresh(RefreshScope scope) {
+        refresh(scope, Set.of());
     }
 
-    public void refresh(TransitionCoordinator.View view, RefreshScope scope,
-                        Set<TransitionCoordinator.Position> movedReceivers) {
+    public void refresh(RefreshScope scope, Set<MarkerPosition> movedReceivers) {
         state.checkThread();
 
         if (refreshing) {
-            if (view != null) {
-                throw new IllegalStateException("Cannot commit a reentrant final refresh");
-            }
+            // Reentrant request: queue the scope for the running pass loop.
             if (!scope.isEmpty()) {
                 dirty = true;
                 pending = pending.union(scope);
@@ -180,12 +170,11 @@ public final class WirelessRefresh {
                         continue;
                     }
                     var selection = selected.getValue();
-                    createPass.run(level, selection, view, this, movedReceivers);
+                    createPass.run(level, selection, this, movedReceivers);
                     simulatedPass.run(
                         level,
                         simulatedPositions.get(level.dimension()),
                         selection,
-                        view,
                         this
                     );
                 }
@@ -198,7 +187,7 @@ public final class WirelessRefresh {
             throw new Unstable();
         } finally {
             refreshing = false;
-            permit = null;
+            target = null;
             pending = RefreshScope.none();
         }
     }
@@ -216,9 +205,9 @@ public final class WirelessRefresh {
         return RefreshScope.level(level.dimension());
     }
 
-    /** Capture raw ownership/provenance before registry.begin changes authorization; never scan blocks. */
+    /** Capture raw ownership/provenance before membership state changes; never scan blocks. */
     public RefreshScope affected(Set<ResourceKey<Level>> levels, Set<CraftKey> crafts,
-                                  Set<TransitionCoordinator.Position> positions) {
+                                  Set<MarkerPosition> positions) {
         state.checkThread();
 
         RefreshScope result = state.controllers().affectedNetworks(crafts);
@@ -262,8 +251,8 @@ public final class WirelessRefresh {
     }
 
     public static boolean involved(ServerLevel level, BlockPos pos, Set<CraftKey> crafts,
-                                   Set<TransitionCoordinator.Position> positions) {
-        if (positions.contains(new TransitionCoordinator.Position(level.dimension(), pos))) {
+                                   Set<MarkerPosition> positions) {
+        if (positions.contains(new MarkerPosition(level.dimension(), pos))) {
             return true;
         }
 
@@ -271,24 +260,25 @@ public final class WirelessRefresh {
         return owner != null && crafts.contains(IsolationRuntime.key(owner));
     }
 
-    void invoke(Object endpoint, TransitionCoordinator.View view, Runnable operation) {
-        if (permit != null) {
-            throw new IllegalStateException("Unconsumed final-view permission");
+    /** One exact upstream entry call may observe the pending membership change. */
+    void invoke(Object endpoint, Runnable operation) {
+        if (target != null) {
+            throw new IllegalStateException("Unconsumed refresh target");
         }
 
-        permit = new Permit(endpoint, view);
+        target = endpoint;
         try {
             operation.run();
         } finally {
-            permit = null;
+            target = null;
         }
     }
 
     public void clear() {
         state.checkThread();
-        calls.clear();
+        targetedStack.clear();
         simulatedPositions.clear();
-        permit = null;
+        target = null;
         dirty = false;
         refreshing = false;
         pending = RefreshScope.none();

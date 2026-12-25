@@ -1,16 +1,12 @@
 package dev.tassis.createfieldwork.wireless.publication;
 
-import dev.tassis.createfieldwork.wireless.scope.Scope;
-import dev.tassis.createfieldwork.wireless.scope.ScopeResolver;
-
 import com.simibubi.create.AllBlocks;
 import com.simibubi.create.content.redstone.link.RedstoneLinkBlock;
 import com.simibubi.create.content.redstone.link.RedstoneLinkBlockEntity;
 import com.simibubi.create.content.redstone.link.LinkBehaviour;
 import com.simibubi.create.Create;
-import dev.tassis.createfieldwork.isolator.lifecycle.TransitionCoordinator;
-import dev.tassis.createfieldwork.isolator.lifecycle.TransitionCoordinator.Position;
 import dev.tassis.createfieldwork.isolator.state.CraftKey;
+import dev.tassis.createfieldwork.isolator.state.MarkerPosition;
 import dev.ryanhcode.sable.Sable;
 import dev.ryanhcode.sable.api.sublevel.SubLevelContainer;
 import dev.tassis.createfieldwork.platform.FieldworkServerState;
@@ -22,14 +18,13 @@ import net.minecraft.world.level.chunk.LevelChunk;
 import net.minecraft.world.level.ChunkPos;
 
 import java.util.HashMap;
-import java.util.Iterator;
 import java.util.Map;
 import java.util.Set;
 
 /** Cold-path index for loaded transmitter blocks whose network registration has not happened yet. */
 public final class SourcePublications {
     private final FieldworkServerState state;
-    private final Map<Position, Boolean> pending = new HashMap<>(); // true while the block write is in progress
+    private final Map<MarkerPosition, Boolean> pending = new HashMap<>(); // true while the block write is in progress
     private boolean publicUnknown;
 
     public SourcePublications(FieldworkServerState state) {
@@ -42,13 +37,13 @@ public final class SourcePublications {
 
     public void expect(ServerLevel level, BlockPos pos, boolean beforeWrite) {
         state.checkThread();
-        pending.put(new Position(level.dimension(), pos), beforeWrite);
+        pending.put(new MarkerPosition(level.dimension(), pos), beforeWrite);
         state.invalidateVisibility();
     }
 
     public void written(ServerLevel level, BlockPos pos) {
         state.checkThread();
-        var key = new Position(level.dimension(), pos);
+        var key = new MarkerPosition(level.dimension(), pos);
         if (pending.containsKey(key)) {
             pending.put(key, false);
             state.invalidateVisibility();
@@ -57,17 +52,20 @@ public final class SourcePublications {
 
     public void published(ServerLevel level, BlockPos pos) {
         state.checkThread();
-        if (pending.remove(new Position(level.dimension(), pos)) != null) {
+        if (pending.remove(new MarkerPosition(level.dimension(), pos)) != null) {
             state.invalidateVisibility();
         }
     }
 
+    /** Dormant since R1: the D02 classification trigger (the marker-write wrap)
+     * is retired, so nothing sets {@code publicUnknown} anymore. Retained as the
+     * D02 re-anchor point (design §7); TrainConditionQuery keeps reading it. */
     public boolean pendingWorld() {
         state.checkThread();
         return publicUnknown;
     }
 
-    public boolean unresolvedIn(ServerLevel level, Set<CraftKey> crafts, Set<Position> positions) {
+    public boolean unresolvedIn(ServerLevel level, Set<CraftKey> crafts, Set<MarkerPosition> positions) {
         state.checkThread();
 
         for (var position : pending.keySet()) {
@@ -134,34 +132,6 @@ public final class SourcePublications {
                         }
                     }
                 }
-            }
-        }
-    }
-
-    /** Called on authoritative changes, not in a wireless/condition query. */
-    public void reclassify() {
-        reclassify(null);
-    }
-
-    /** Prepare the post-commit classification while the transaction's barrier is still held. */
-    public void reclassify(TransitionCoordinator.View view) {
-        state.checkThread();
-
-        publicUnknown = false;
-        Iterator<Map.Entry<Position, Boolean>> entries = pending.entrySet().iterator();
-
-        while (entries.hasNext()) {
-            var entry = entries.next();
-            var level = state.server().getLevel(entry.getKey().dimension());
-            var pos = entry.getKey().pos();
-            if (level == null || (!entry.getValue() && (!level.hasChunkAt(pos) || !transmitter(level.getBlockState(pos))))) {
-                entries.remove();
-                continue;
-            }
-
-            var scope = ScopeResolver.at(level, pos, view);
-            if (scope == Scope.WORLD || scope == Scope.PENDING) {
-                publicUnknown = true;
             }
         }
     }

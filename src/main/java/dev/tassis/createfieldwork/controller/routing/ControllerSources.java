@@ -3,7 +3,7 @@ package dev.tassis.createfieldwork.controller.routing;
 import com.simibubi.create.content.redstone.link.IRedstoneLinkable;
 import com.simibubi.create.content.redstone.link.controller.LinkedControllerServerHandler;
 import dev.tassis.createfieldwork.isolator.state.CraftKey;
-import dev.tassis.createfieldwork.isolator.lifecycle.TransitionCoordinator;
+import dev.tassis.createfieldwork.isolator.state.MarkerPosition;
 import dev.tassis.createfieldwork.platform.FieldworkServerState;
 import dev.tassis.createfieldwork.wireless.scope.Scope;
 import dev.tassis.createfieldwork.wireless.refresh.RefreshScope;
@@ -114,7 +114,7 @@ public final class ControllerSources {
         }
 
         tagged.fieldwork$source(inputSessions.current());
-        Scope scope = scope(level, tagged, null);
+        Scope scope = scope(level, tagged);
 
         // Keep an existing entry's last published scope until reconciliation
         // after updatePosition; that upstream method itself does not refresh.
@@ -178,9 +178,9 @@ public final class ControllerSources {
         }
     }
 
-    public Scope scope(ServerLevel level, ControllerEndpoint endpoint, TransitionCoordinator.View view) {
+    public Scope scope(ServerLevel level, ControllerEndpoint endpoint) {
         state.checkThread();
-        return validation.scope(level, endpoint, view);
+        return validation.scope(level, endpoint);
     }
 
     public boolean associated(ControllerEndpoint endpoint, Set<CraftKey> crafts) {
@@ -208,7 +208,7 @@ public final class ControllerSources {
     public void nativeAdded(ServerLevel level, IRedstoneLinkable endpoint) {
         state.checkThread();
         if (endpoint instanceof ControllerEndpoint tagged) {
-            registerOrUpdate(level, endpoint, tagged, scope(level, tagged, null));
+            registerOrUpdate(level, endpoint, tagged, scope(level, tagged));
         }
     }
 
@@ -277,23 +277,22 @@ public final class ControllerSources {
         }
     }
 
-    /** Immutable endpoint identities selected before a registry/barrier mutation.
-     * The transaction retains this list even when quarantine changes associations. */
-    public Selection select(Set<UUID> devices, Set<CraftKey> crafts, Set<TransitionCoordinator.Position> positions) {
+    /** Immutable endpoint identities selected before a mutation. Callers retain
+     * this list even when downstream invalidation changes associations. */
+    public Selection select(Set<UUID> devices, Set<CraftKey> crafts, Set<MarkerPosition> positions) {
         state.checkThread();
         return index.select(devices, crafts, positions);
     }
 
-    /** Stage selected publication metadata against one coherent transition view.
-     * Physical refresh remains coordinator-owned so barriers and candidate state
-     * cannot be observed in different generations. */
-    public RefreshScope stage(Selection selection, TransitionCoordinator.View view) {
+    /** Stage selected publication metadata: reconcile each selected endpoint and
+     * collect the exact refresh obligation for the retained retry ledger. */
+    public RefreshScope stage(Selection selection) {
         state.checkThread();
-        return reconciliation.stage(selection, view);
+        return reconciliation.stage(selection);
     }
 
     public void reconcile(Selection selection) {
-        refreshReconciled(stage(selection, null));
+        refreshReconciled(stage(selection));
     }
 
     /** Drain only marked endpoints. Full diagnostic comparison is reserved for
@@ -341,12 +340,8 @@ public final class ControllerSources {
     }
 
     RefreshScope reconcileOne(ServerLevel level, IRedstoneLinkable link) {
-        return reconcileOneView(level, link, null);
-    }
-
-    RefreshScope reconcileOneView(ServerLevel level, IRedstoneLinkable link, TransitionCoordinator.View view) {
         state.checkThread();
-        return reconciliation.reconcileOne(level, link, view);
+        return reconciliation.reconcileOne(level, link);
     }
 
     /** Commit a refresh obligation through the same retained retry ledger as reconciliation. */

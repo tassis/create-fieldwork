@@ -81,7 +81,7 @@ final class ControllerMovementAcceptance {
             plot(listener, .5, .1, .5, true);
             MembershipSettle.settle(state(), IsolationRuntime.key(a));
             MembershipSettle.settle(state(), IsolationRuntime.key(b));
-            press(actor); state().refresh().refresh(null);
+            press(actor); state().refresh().refresh();
             signal("ordinary handheld on A cannot address private A", own, 0);
             signal("same-frequency B retains independent9", other, 9);
             signal("ordinary handheld on A remains a WORLD source", worldReceiver, 15);
@@ -108,7 +108,7 @@ final class ControllerMovementAcceptance {
             check.accept("ordinary handheld fixture actually boards private craft B", dev.ryanhcode.sable.Sable.HELPER.getTrackingSubLevel(actor) == b);
             MembershipSettle.settle(state(), IsolationRuntime.key(a));
             MembershipSettle.settle(state(), IsolationRuntime.key(b));
-            press(actor); state().refresh().refresh(null);
+            press(actor); state().refresh().refresh();
             signal("ordinary handheld on B cannot address private A", own, 0);
             signal("ordinary handheld on B cannot override private B", other, 9);
             signal("ordinary handheld on B remains a WORLD source", worldReceiver, 15);
@@ -128,7 +128,7 @@ final class ControllerMovementAcceptance {
                 rejectedMove.endpointReconciliations() == 0 && rejectedMove.fullSweeps() == 0);
             ControllerAcceptance.acknowledge(listener);
             press(actor);
-            RefreshMetrics.measure(() -> state().refresh().refresh(null, RefreshScope.frequency(level.dimension(), key)));
+            RefreshMetrics.measure(() -> state().refresh().refresh(RefreshScope.frequency(level.dimension(), key)));
             fullFrequency("full-frequency counter negative control");
             var unchanged = actor;
             RefreshMetrics.measure(() -> press(unchanged));
@@ -192,7 +192,6 @@ final class ControllerMovementAcceptance {
             LinkedControllerServerHandler.tick(level);
             level.removePlayerImmediately(actor, Entity.RemovalReason.DISCARDED); transport.embedded.finishAndReleaseAll();
         }
-        check.accept("controller movement tests leave no failed tokens", state().transitions().failedTokens().isEmpty());
     }
 
     private void setup() {
@@ -234,7 +233,7 @@ final class ControllerMovementAcceptance {
         worldReceiver = link(worldReceiverPos, true); worldSim = simulated(worldSimPos);
         MembershipSettle.settle(state(), IsolationRuntime.key(a));
         MembershipSettle.settle(state(), IsolationRuntime.key(b));
-        state().refresh().refresh(null);
+        state().refresh().refresh();
     }
     private void fullFrequency(String label) {
         check.accept(label + " uses full same-frequency B Create path", count(bReceiverPos, false) > 0);
@@ -250,11 +249,11 @@ final class ControllerMovementAcceptance {
                 observed[0] = true;
                 var request = broad ? RefreshScope.frequency(level.dimension(), key)
                     : RefreshScope.privateReceivers(level.dimension(), key, IsolationRuntime.key(b));
-                state().refresh().refresh(null, request);
+                state().refresh().refresh(request);
             }
         };
         try {
-            RefreshMetrics.measure(() -> state().refresh().refresh(null,
+            RefreshMetrics.measure(() -> state().refresh().refresh(
                 RefreshScope.privateReceivers(level.dimension(), key, IsolationRuntime.key(a))));
             check.accept("receiver-limited callback request is exercised broad=" + broad, observed[0]);
             check.accept("reentrant same-key selection includes B on a later pass broad=" + broad,

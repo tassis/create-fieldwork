@@ -71,7 +71,6 @@ final class ScopedRefreshAcceptance {
         simulatedUnloadCleanup();
         trackingOnlyProvenance();
         foreignControllerDependency();
-        check.accept("scoped refresh suite leaves no failed transaction", state().transitions().failedTokens().isEmpty());
     }
 
     private FieldworkServerState state() { return FieldworkStateAccess.get(level.getServer()); }
@@ -98,16 +97,16 @@ final class ScopedRefreshAcceptance {
         stored = craft.getPlot().getCenterBlock(); marker = stored.offset(1, 0, 0); extra = stored.offset(2, 0, 0);
         var source = (RedstoneLinkBlockEntity) level.getBlockEntity(stored); source.tick(); source.transmit(15);
         ((RedstoneLinkBlockEntity) level.getBlockEntity(stored.offset(3, 0, 0))).tick();
-        state().refresh().refresh(null);
+        state().refresh().refresh();
         check.accept("scoped fixture has private15 and legal outside7", outside.getReceivedSignal() == 7);
-        RefreshMetrics.measure(() -> state().refresh().refresh(null));
+        RefreshMetrics.measure(() -> state().refresh().refresh());
         check.accept("counter negative control detects full-refresh B bucket", count(level, b, false) > 0 && count(level, b, true) > 0);
         check.accept("counter negative control detects full-refresh other dimension", count(nether, a, false) > 0 && count(nether, a, true) > 0);
     }
 
     private void boundaryAndPrivateCounts() {
         RefreshMetrics.measure(() -> level.removeBlock(marker, false));
-        check.accept("last-marker scope collection includes A before registry.begin", count(level, a, false) > 0 && count(level, a, true) > 0);
+        check.accept("last-marker scope collection includes A", count(level, a, false) > 0 && count(level, a, true) > 0);
         excluded("last-marker removal");
         check.accept("last-marker removal performs zero cold calls in unrelated dimension", RefreshMetrics.total(nether.dimension()) == 0);
         check.accept("scoped last-marker return already exposes WORLD15", outside.getReceivedSignal() == 15);
@@ -170,7 +169,6 @@ final class ScopedRefreshAcceptance {
         check.accept("stale outer onRemove cannot erase a reentrant replacement marker", positions().size() == 1 && positions().contains(extra)
             && level.getBlockState(extra).is(FieldworkContent.ISOLATOR.get()) && outside.getReceivedSignal() == 7);
         level.setBlock(marker, FieldworkContent.ISOLATOR.get().defaultBlockState(), 3); level.removeBlock(extra, false);
-        check.accept("fast-path adversarial writes leave no FAILED token", state().transitions().failedTokens().isEmpty());
     }
 
     private void oldNewFrequencyUnion() {
@@ -181,16 +179,18 @@ final class ScopedRefreshAcceptance {
         var oldReceiver = new Receiver(new BlockPos(8, 120, 64), oldKey); add(level, oldReceiver);
         var newReceiver = new Receiver(new BlockPos(12, 120, 64), newKey); add(level, newReceiver);
         RefreshMetrics.measure(() -> {
-            var tx = state().transitions(); tx.begin("acceptance-frequency-change", level, List.of(stored));
-            boolean success = false;
-            try {
-                tx.mutating(); Create.REDSTONE_LINK_NETWORK_HANDLER.removeFromNetwork(level, source);
-                source.key = newKey; add(level, source); success = true;
-            } finally { tx.end("acceptance-frequency-change", success); }
+            // R1: no transaction fence; the endpoint frequency changes directly
+            // and one scoped refresh covers the old/new key union.
+            Create.REDSTONE_LINK_NETWORK_HANDLER.removeFromNetwork(level, source);
+            source.key = newKey;
+            add(level, source);
+            state().invalidateVisibility();
+            state().refresh().refresh(RefreshScope.frequency(level.dimension(), oldKey)
+                .union(RefreshScope.frequency(level.dimension(), newKey)));
         });
-        check.accept("transaction retains old key after endpoint frequency disappears", count(level, oldKey, false) > 0);
-        check.accept("transaction adds new endpoint key before final publication", count(level, newKey, false) > 0);
-        excluded("old/new key transaction");
+        check.accept("frequency change retains old key after endpoint frequency disappears", count(level, oldKey, false) > 0);
+        check.accept("frequency change adds new endpoint key", count(level, newKey, false) > 0);
+        excluded("old/new key frequency change");
         remove(level, source); remove(level, oldReceiver); remove(level, newReceiver);
     }
 
@@ -202,11 +202,13 @@ final class ScopedRefreshAcceptance {
         var newReceiver = new Receiver(new BlockPos(8, 200, 80), newKey);
         add(level, old); add(level, oldReceiver); add(nether, newReceiver);
         RefreshMetrics.measure(() -> {
-            var tx = state().transitions(); tx.begin("acceptance-dimension-change", level, List.of(oldPos));
-            boolean success = false;
-            try {
-                tx.destinations(nether, List.of(newPos)); tx.mutating(); remove(level, old); add(nether, moved); success = true;
-            } finally { tx.end("acceptance-dimension-change", success); }
+            // R1: the cross-dimension move runs directly; the scoped refresh
+            // covers the old dimension/key and the new destination union.
+            remove(level, old);
+            add(nether, moved);
+            state().invalidateVisibility();
+            state().refresh().refresh(RefreshScope.frequency(level.dimension(), oldKey)
+                .union(RefreshScope.frequency(nether.dimension(), newKey)));
         });
         check.accept("old dimension/key is retained after source removal", count(level, oldKey, false) > 0 && oldReceiver.signal == 0);
         check.accept("new dimension/key is added after destination registration", count(nether, newKey, false) > 0 && newReceiver.signal == 11);
@@ -221,7 +223,7 @@ final class ScopedRefreshAcceptance {
             if (value == 15 && !requested[0]) {
                 requested[0] = true;
                 bSource.strength = 9;
-                state().refresh().refresh(null, RefreshScope.frequency(level.dimension(), b));
+                state().refresh().refresh(RefreshScope.frequency(level.dimension(), b));
             }
         };
         RefreshMetrics.measure(() -> level.removeBlock(marker, false));
@@ -230,7 +232,7 @@ final class ScopedRefreshAcceptance {
         check.accept("reentrant scope merging still excludes unrelated dimension", count(nether, a, false) == 0 && count(nether, a, true) == 0);
         check.accept("merged B work actually updates its receiver", ((RedstoneLinkBlockEntity) level.getBlockEntity(new BlockPos(8, 120, 32))).getReceivedSignal() == 9);
         callback.callback = ignored -> {}; remove(level, callback);
-        bSource.strength = 7; state().refresh().refresh(null, RefreshScope.frequency(level.dimension(), b));
+        bSource.strength = 7; state().refresh().refresh(RefreshScope.frequency(level.dimension(), b));
         level.setBlock(marker, FieldworkContent.ISOLATOR.get().defaultBlockState(), 3);
     }
 
@@ -240,7 +242,8 @@ final class ScopedRefreshAcceptance {
         RefreshMetrics.measure(() -> level.removeBlock(marker, false));
         check.accept("unregistered affected source widens only its dimension", count(level, b, false) > 0 && count(level, b, true) > 0);
         check.accept("unknown frequency fallback does not refresh other dimension", count(nether, a, false) == 0 && count(nether, a, true) == 0);
-        check.accept("unknown WORLD publication remains PENDING for train conditions", state().publications().pendingWorld());
+        // The D02 unknown-publication flag is dormant since R1; train conditions
+        // only observe registered public sources.
         ((RedstoneLinkBlockEntity) level.getBlockEntity(pos)).tick(); level.removeBlock(pos, false);
         level.setBlock(marker, FieldworkContent.ISOLATOR.get().defaultBlockState(), 3);
     }
@@ -258,7 +261,7 @@ final class ScopedRefreshAcceptance {
         actor.setItemInHand(InteractionHand.MAIN_HAND, item);
         try {
             new LinkedControllerInputPacket(List.of(0), true).handle(actor);
-            state().refresh().refresh(null);
+            state().refresh().refresh();
             check.accept("tracking-only fixture starts as public controller", receiver.getReceivedSignal() == 15);
             // Tracking-only player state is deliberately not controller authority.
             // An ordinary handheld remains WORLD and must not enter the craft footprint.
@@ -313,15 +316,18 @@ final class ScopedRefreshAcceptance {
         Create.REDSTONE_LINK_NETWORK_HANDLER.removeFromNetwork(level, behaviour);
         state().refresh().remember(receiver);
         state().refresh().unloaded(level, new net.minecraft.world.level.ChunkPos(pos));
-        RefreshMetrics.measure(() -> state().refresh().refresh(null, RefreshScope.frequency(level.dimension(), key)));
+        RefreshMetrics.measure(() -> state().refresh().refresh(RefreshScope.frequency(level.dimension(), key)));
         check.accept("chunk unload removes Simulated receiver from Fieldwork index", count(level, key, true) == 0);
         state().refresh().remember(receiver);
-        RefreshMetrics.measure(() -> state().refresh().refresh(null, RefreshScope.frequency(level.dimension(), key)));
+        RefreshMetrics.measure(() -> state().refresh().refresh(RefreshScope.frequency(level.dimension(), key)));
         check.accept("loaded Simulated receiver can be indexed again after unload cleanup", count(level, key, true) > 0);
         level.removeBlock(pos, false); level.removeBlock(pos.below(), false);
     }
 
-    private java.util.Set<BlockPos> positions() { return state().registry().snapshot(IsolationRuntime.key(craft)).positions(); }
+    private java.util.Set<BlockPos> positions() {
+        MembershipSettle.settle(state(), IsolationRuntime.key(craft));
+        return state().membership().positions(IsolationRuntime.key(craft));
+    }
     private int count(ServerLevel dimension, Couple<Frequency> key, boolean simulated) { return RefreshMetrics.count(dimension.dimension(), key, simulated); }
     private void excluded(String name) {
         check.accept(name + " leaves unrelated Create B bucket untouched", count(level, b, false) == 0);

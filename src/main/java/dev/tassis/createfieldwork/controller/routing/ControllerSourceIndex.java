@@ -3,8 +3,8 @@ package dev.tassis.createfieldwork.controller.routing;
 import com.simibubi.create.content.redstone.link.IRedstoneLinkable;
 import dev.ryanhcode.sable.Sable;
 import dev.tassis.createfieldwork.isolator.lifecycle.IsolationRuntime;
-import dev.tassis.createfieldwork.isolator.lifecycle.TransitionCoordinator;
 import dev.tassis.createfieldwork.isolator.state.CraftKey;
+import dev.tassis.createfieldwork.isolator.state.MarkerPosition;
 import dev.tassis.createfieldwork.platform.FieldworkServerState;
 import dev.tassis.createfieldwork.wireless.refresh.RefreshScope;
 import dev.tassis.createfieldwork.wireless.scope.Scope;
@@ -72,7 +72,7 @@ final class ControllerSourceIndex {
     }
 
     ControllerSources.Selection select(Set<UUID> devices, Set<CraftKey> crafts,
-                                       Set<TransitionCoordinator.Position> positions) {
+                                       Set<MarkerPosition> positions) {
         Set<IRedstoneLinkable> selected = ControllerSources.identitySet();
         addSelected(sources.byDevice, devices, selected);
         addSelected(sources.byCraft, crafts, selected);

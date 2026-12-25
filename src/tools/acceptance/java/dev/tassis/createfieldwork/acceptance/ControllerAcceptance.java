@@ -91,7 +91,7 @@ final class ControllerAcceptance {
             actor.move(MoverType.SELF, new Vec3(0, -.5, 0));
             plot(listener, stored);
             new LinkedControllerInputPacket(List.of(0), true).handle(actor);
-            state.refresh().refresh(null);
+            state.refresh().refresh();
             signal("ordinary handheld boarding cannot control private craft", inside, 0);
             signal("ordinary handheld boarding remains WORLD", outside, 15);
             listener.handleMovePlayer(new ServerboundMovePlayerPacket.Rot(90, 0, true));
@@ -155,14 +155,14 @@ final class ControllerAcceptance {
             acknowledge(listener);
             plot(listener, stored);
             new LinkedControllerInputPacket(List.of(0), true).handle(actor);
-            state.refresh().refresh(null);
+            state.refresh().refresh();
             signal("accepted boarding after rejection remains outside private craft", inside, 0);
             craft.logicalPose().orientation().rotateY(Math.PI / 2);
             craft.updateLastPose(); craft.forceUpdateGlobalBounds();
             SubLevelContainer.getContainer(level).physicsSystem().getPipeline().teleport(craft, craft.logicalPose().position(), craft.logicalPose().orientation());
             plot(listener, stored);
             new LinkedControllerInputPacket(List.of(0), true).handle(actor);
-            state.refresh().refresh(null);
+            state.refresh().refresh();
             signal("rotated craft does not capture ordinary handheld", inside, 0);
             signal("rotated craft preserves ordinary WORLD controller path", outside, 15);
             var airborne = actor.position();
@@ -187,7 +187,7 @@ final class ControllerAcceptance {
             if (awaitingPosition(listener) != null) acknowledge(listener);
             plot(listener, stored);
             new LinkedControllerInputPacket(List.of(0), true).handle(actor);
-            state.refresh().refresh(null);
+            state.refresh().refresh();
             signal("accepted return restores ordinary WORLD control only", inside, 0);
             signal("accepted return restores ordinary WORLD contribution", outside, 15);
             transport.connected = false;
@@ -207,7 +207,7 @@ final class ControllerAcceptance {
             listener.resetPosition();
             listener.handleMovePlayer(new ServerboundMovePlayerPacket.Pos(actor.getX(), actor.getY(), actor.getZ(), true));
             new LinkedControllerInputPacket(List.of(0), true).handle(actor);
-            state.refresh().refresh(null);
+            state.refresh().refresh();
             check.accept("confirmed departure uses actual server WORLD support", actor.mainSupportingBlockPos.isPresent() && Sable.HELPER.getTrackingSubLevel(actor) == null);
             signal("supported WORLD departure permits public controller", outside, 15);
             signal("supported WORLD departure no longer controls private craft", inside, 0);
@@ -253,7 +253,7 @@ final class ControllerAcceptance {
             lectern.tryStartUsing(actor);
             check.accept("actual lectern validates WORLD-side active operator", lectern.isUsedBy(actor));
             new LinkedControllerInputPacket(List.of(0), true, lecternPos).handle(actor);
-            state.refresh().refresh(null);
+            state.refresh().refresh();
             signal("private lectern follows source block rather than WORLD operator", inside, 15);
             signal("private lectern does not leak through WORLD operator", outside, 0);
             lectern.tryStopUsing(actor);

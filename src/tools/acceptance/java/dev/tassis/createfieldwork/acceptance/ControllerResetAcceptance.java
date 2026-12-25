@@ -116,15 +116,11 @@ final class ControllerResetAcceptance {
                 check.accept("failed native shift take consumes one input without duplicating controllers", failedGrid.isEmpty() && count == 1);
                 check.accept("failed shift output remains pending with old ID and channels", ControllerReset.pending(pending) && failedId.equals(ControllerDevice.read(pending)) &&
                     controller().get(AllDataComponents.LINKED_CONTROLLER_ITEMS).equals(pending.get(AllDataComponents.LINKED_CONTROLLER_ITEMS)));
-                var coordinator = FieldworkStateAccess.get(level.getServer()).transitions();
-                check.accept("failed shift reset keeps one repair token", coordinator.failedTokens().size() == 1);
                 var unrelatedInput = controller(); var unrelatedId = ledger.issue(); ControllerDevice.write(unrelatedInput, unrelatedId);
                 failedGrid.setItem(0, unrelatedInput); failedMenu.slotsChanged(failedGrid);
                 failedMenu.clicked(0, 0, ClickType.PICKUP, actor);
-                check.accept("unrelated device unbind waits without mutating generation or adding tokens", ControllerReset.pending(failedMenu.getCarried()) &&
-                    unrelatedId.equals(ControllerDevice.read(failedMenu.getCarried())) && ledger.permits(unrelatedId, 1) && coordinator.failedTokens().size() == 1);
-                long token = coordinator.failedTokens().iterator().next();
-                check.accept("failed shift token repairs normally", coordinator.repair(token));
+                check.accept("unrelated device unbind waits without mutating generation", ControllerReset.pending(failedMenu.getCarried()) &&
+                    unrelatedId.equals(ControllerDevice.read(failedMenu.getCarried())) && ledger.permits(unrelatedId, 1));
                 actor.getInventory().setItem(slot, ItemStack.EMPTY); actor.setItemInHand(net.minecraft.world.InteractionHand.MAIN_HAND, pending);
                 pending.getItem().onItemUseFirst(pending, new net.minecraft.world.item.context.UseOnContext(actor, net.minecraft.world.InteractionHand.MAIN_HAND,
                     new net.minecraft.world.phys.BlockHitResult(net.minecraft.world.phys.Vec3.atCenterOf(table), net.minecraft.core.Direction.UP, table, false)));
@@ -144,7 +140,6 @@ final class ControllerResetAcceptance {
             for (int i = 0; i < actor.getInventory().getContainerSize(); i++) if (actor.getInventory().getItem(i).is(AllItems.LINKED_CONTROLLER.get())) returned = actor.getInventory().getItem(i);
             check.accept("closing preview returns unmodified ingredient without revoking device", cancelId.equals(ControllerDevice.read(returned)) &&
                 program.equals(returned.get(AllDataComponents.LINKED_CONTROLLER_ITEMS)) && !ControllerReset.pending(returned) && ledger.permits(cancelId, 1));
-            check.accept("reset matrix leaves no failed transactions", FieldworkStateAccess.get(level.getServer()).transitions().failedTokens().isEmpty());
         } finally {
             actor.closeContainer(); level.removePlayerImmediately(actor, net.minecraft.world.entity.Entity.RemovalReason.DISCARDED);
             transport.embedded.finishAndReleaseAll();

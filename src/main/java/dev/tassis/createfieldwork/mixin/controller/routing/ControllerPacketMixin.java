@@ -33,7 +33,7 @@ public abstract class ControllerPacketMixin {
                 sources.releaseDeadManaged(actor);
                 var scope = dev.tassis.createfieldwork.wireless.refresh.RefreshScope.none();
                 for (var frequency : frequencies) scope = scope.union(dev.tassis.createfieldwork.wireless.refresh.RefreshScope.frequency(actor.serverLevel().dimension(), frequency));
-                FieldworkStateAccess.get(actor.server).refresh().refresh(null, scope);
+                FieldworkStateAccess.get(actor.server).refresh().refresh(scope);
             }
         }
         finally { sources.end(previous); }

@@ -21,15 +21,15 @@ public final class TrainConditionQuery {
 
     public Power query(Couple<Frequency> frequency) {
         state.checkThread();
-        // Includes not-yet-registered sources during a content transaction. Do not
-        // infer absence from an empty bucket before reconstruction has completed.
-        boolean pending = state.transitions().unknownPublicationPending() || state.publications().pendingWorld();
+        // The D02 publication-pending flag is dormant since R1; live PENDING
+        // sources below still contribute. Do not infer absence from an empty bucket.
+        boolean pending = state.publications().pendingWorld();
         for (var level : state.server().getAllLevels()) {
             var bucket = Create.REDSTONE_LINK_NETWORK_HANDLER.networksIn(level).get(frequency);
             if (bucket == null) continue;
             for (var source : List.copyOf(bucket)) {
                 if (source.getTransmittedStrength() <= 0) continue;
-                var scope = ScopeResolver.endpoint(level, source, null);
+                var scope = ScopeResolver.endpoint(level, source);
                 if (scope == Scope.WORLD) return Power.PRESENT;
                 if (scope == Scope.PENDING && source.isAlive()) pending = true;
             }

@@ -4,12 +4,10 @@ import dev.ryanhcode.sable.Sable;
 import dev.ryanhcode.sable.sublevel.ServerSubLevel;
 import dev.ryanhcode.sable.sublevel.SubLevel;
 import dev.tassis.createfieldwork.isolator.ordinary.IsolatorBlock;
-import dev.tassis.createfieldwork.isolator.smart.BrassIsolatorBlockEntity;
 import dev.tassis.createfieldwork.isolator.state.IsolatorBlocks;
 import dev.tassis.createfieldwork.platform.registry.FieldworkContent;
 import dev.tassis.createfieldwork.platform.FieldworkStateAccess;
 import dev.tassis.createfieldwork.isolator.state.CraftKey;
-import dev.tassis.createfieldwork.isolator.state.IsolationRegistry;
 import net.minecraft.core.BlockPos;
 import net.minecraft.server.level.ServerLevel;
 
@@ -26,51 +24,22 @@ public final class IsolationRuntime {
 
     public static void markerChanged(ServerLevel level, BlockPos pos, boolean present) {
         var state = FieldworkStateAccess.get(level.getServer());
-        // Lazy cache invalidation precedes the transaction guard: a denied query
-        // during a transaction is the safe direction, and the post-tick scan
-        // re-derives true membership from block state.
+        // Lazy cache invalidation: the post-tick scan re-derives true membership
+        // from block state, and the §4 seam re-keys visibility and refreshes the
+        // affected networks. Queries answering PENDING mid-scan are the safe
+        // direction (deny-when-unknown).
         state.membership().markerChanged(level, pos, present);
-        if (state.transitions().active()) return; // outer transaction owns complete reconstruction
         // A callback may replace this position again before an older onRemove
         // or onLoad finishes. Never apply that stale event to a newer marker.
         if (IsolatorBlocks.marker(level.getBlockState(pos)) != present) return;
-        var craft = Sable.HELPER.getContaining(level, pos);
-        if (craft == null) { visual(level, pos, false); return; }
-        var key = key(craft);
-        var snapshot = state.registry().snapshot(key);
-        if (snapshot.status() != IsolationRegistry.Status.READY) return;
-        // Marker callbacks are the normal index maintainer outside active
-        // transitions (verified-membership §11-3); onLoad reuses the same path.
-        if (snapshot.positions().contains(pos) == present) return;
-        var coordinator = state.transitions();
-        // Fast path: a distinct live marker keeps the craft private before and
-        // after this change, so the incremental stage cannot move any receiver
-        // across the WORLD boundary. Withheld transactions still block through
-        // the holder sets; brass keeps the full path because its BE load/unload
-        // and binding tracking own the lifecycle (verified-membership §11-3).
-        if (!coordinator.blocked(key, null) && !coordinator.blocked(level, pos, null) && !brassCallback(level, pos, present)
-            && snapshot.positions().stream().anyMatch(other -> !other.equals(pos)
-                && IsolatorBlocks.marker(level.getBlockState(other)))) {
-            state.registry().marker(key, pos, present);
-            state.visuals().update(level, pos);
-            return;
-        }
-        coordinator.begin("marker", level, List.of(pos));
-        boolean success = false;
+        // Visual synchronization never breaks the authoritative marker write;
+        // a failed synchronization is queued for cold retry (design §4).
         try {
-            coordinator.expectMarker(level, pos, present);
-            coordinator.mutating();
-            success = true;
-        } finally {
-            coordinator.end("marker", success);
+            if (Sable.HELPER.getContaining(level, pos) == null) visual(level, pos, false);
+            else visual(level, pos, present);
+        } catch (RuntimeException | LinkageError | AssertionError error) {
+            state.visuals().queue(level, pos, error);
         }
-        visual(level, pos, present);
-    }
-
-    /** Additions inspect the live state; removals still see their block entity during onRemove. */
-    private static boolean brassCallback(ServerLevel level, BlockPos pos, boolean present) {
-        if (present) return IsolatorBlocks.smart(level.getBlockState(pos));
-        return level.getBlockEntity(pos) instanceof BrassIsolatorBlockEntity;
     }
 
     public static void visual(ServerLevel level, BlockPos pos, boolean active) {

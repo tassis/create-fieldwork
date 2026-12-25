@@ -59,7 +59,7 @@ public abstract class ControllerHandlerMixin {
         BlockPos previousPosition = link.getLocation().immutable();
         var key = link.getNetworkKey();
         var previousKey = Couple.create(key.getFirst(), key.getSecond());
-        var previousActual = state.controllers().scope(server, endpoint, null);
+        var previousActual = state.controllers().scope(server, endpoint);
         var previousPublished = endpoint.fieldwork$published();
         var previousSource = endpoint.fieldwork$source();
         boolean previouslyAlive = link.isAlive();
@@ -79,7 +79,7 @@ public abstract class ControllerHandlerMixin {
             catch (RuntimeException | Error rollback) { error.addSuppressed(rollback); }
             throw error;
         }
-        var currentActual = state.controllers().scope(server, endpoint, null);
+        var currentActual = state.controllers().scope(server, endpoint);
         var currentSource = endpoint.fieldwork$source();
         key = link.getNetworkKey();
         var currentKey = Couple.create(key.getFirst(), key.getSecond());
@@ -98,8 +98,8 @@ public abstract class ControllerHandlerMixin {
         if (positionChanged && !sourceChanged && previouslyAlive && alive
             && previousActual instanceof Scope.Private privateScope && previousActual.equals(currentActual)
             && previousActual.equals(previousPublished) && previousActual.equals(currentPublished)) {
-            state.refresh().refresh(null, RefreshScope.privateReceivers(server.dimension(), currentKey, privateScope.craft()));
-        } else state.refresh().refresh(null, RefreshScope.frequency(server.dimension(), previousKey)
+            state.refresh().refresh(RefreshScope.privateReceivers(server.dimension(), currentKey, privateScope.craft()));
+        } else state.refresh().refresh(RefreshScope.frequency(server.dimension(), previousKey)
             .union(RefreshScope.frequency(server.dimension(), currentKey)));
     }
 }

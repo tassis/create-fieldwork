@@ -10,7 +10,7 @@ import dev.ryanhcode.sable.sublevel.SubLevel;
 import dev.ryanhcode.sable.sublevel.storage.SubLevelRemovalReason;
 import dev.tassis.createfieldwork.isolator.lifecycle.IsolationRuntime;
 import dev.tassis.createfieldwork.isolator.state.CraftKey;
-import dev.tassis.createfieldwork.isolator.state.IsolationRegistry.Status;
+import dev.tassis.createfieldwork.isolator.state.VerifiedMembership;
 import dev.tassis.createfieldwork.platform.FieldworkStateAccess;
 import dev.tassis.createfieldwork.platform.registry.FieldworkContent;
 import dev.tassis.createfieldwork.wireless.scope.Scope;
@@ -52,15 +52,14 @@ record SplitAcceptance(ServerLevel level, BiConsumer<String, Boolean> check) {
         if (staggered) heat.tick();
         level.removeBlock(center.offset(3, 0, 0), false);
         var state = FieldworkStateAccess.get(level.getServer());
-        var tx = state.transitions();
         var key = IsolationRuntime.key(craft);
         var container = SubLevelContainer.getContainer(level);
         check.accept("bridge footprint staggered=" + staggered, IsolationRuntime.blocks(craft).size() == 395);
         if (!staggered) {
             for (int i = 0; i < 512; i++) heat.tick();
+            MembershipSettle.settle(state, key);
             check.accept("simultaneous cuts retain a single ready beam", container.getAllSubLevels().size() == 1
-                && state.registry().scope(key) == Scope.WORLD && !tx.blocked(key, null)
-                && tx.failedTokens().isEmpty() && !tx.active());
+                && state.membership().answer(key) == Scope.WORLD);
             container.removeSubLevel(craft, SubLevelRemovalReason.REMOVED);
             container.processSubLevelRemovals();
             return;
@@ -76,11 +75,10 @@ record SplitAcceptance(ServerLevel level, BiConsumer<String, Boolean> check) {
         check.accept("empty child allocated then detached " + children, children.size() == 1
             && container.getSubLevel(children.getFirst().id()) == null);
         var child = children.getFirst();
-        check.accept("detached child forgotten", !tx.blocked(child, null) && !state.registry().contains(child));
-        check.accept("staggered split clean " + tx.failedTokens(), tx.failedTokens().isEmpty()
-            && !tx.active() && !tx.blocked(level, center, null) && !tx.blocked(level, center.offset(3, 0, 0), null));
-        check.accept("staggered parent ready " + key, !tx.blocked(key, null)
-            && state.registry().scope(key) == Scope.WORLD && IsolationRuntime.blocks(craft).size() == 395);
+        check.accept("detached child forgotten", state.membership().stateOf(child) == VerifiedMembership.State.ABSENT);
+        MembershipSettle.settle(state, key);
+        check.accept("staggered parent ready " + key,
+            state.membership().answer(key) == Scope.WORLD && IsolationRuntime.blocks(craft).size() == 395);
         container.removeSubLevel(craft, SubLevelRemovalReason.REMOVED);
         container.processSubLevelRemovals();
     }
@@ -101,7 +99,6 @@ record SplitAcceptance(ServerLevel level, BiConsumer<String, Boolean> check) {
         String name = "real tail=" + tail + " multi=" + multi + " marked=" + marked;
         LogUtils.getLogger().info("SPLIT_TRACE {}", name);
         var state = FieldworkStateAccess.get(level.getServer());
-        var tx = state.transitions();
         var container = SubLevelContainer.getContainer(level);
         int length = 9 + tail + (multi ? 3 : 0);
         var craft = beam(length, marked);
@@ -118,25 +115,23 @@ record SplitAcceptance(ServerLevel level, BiConsumer<String, Boolean> check) {
         int blocks = 0;
         for (var part : parts) {
             var key = IsolationRuntime.key(part);
-            var snapshot = state.registry().snapshot(key);
+            MembershipSettle.settle(state, key);
+            var indexed = state.membership().positions(key);
             var actual = IsolationRuntime.markers(part);
             var footprint = IsolationRuntime.blocks(part);
             markers += actual.size();
             blocks += footprint.size();
-            check.accept(name + " ready " + key + " blocks=" + footprint.size() + " markers=" + actual.size(),
-                snapshot.status() == Status.READY && snapshot.positions().equals(actual)
-                    && !tx.blocked(key, null) && footprint.stream().noneMatch(pos -> tx.blocked(level, pos, null)));
+            check.accept(name + " settled " + key + " blocks=" + footprint.size() + " markers=" + actual.size(),
+                indexed.equals(actual) && state.membership().stateOf(key)
+                    == (actual.isEmpty() ? VerifiedMembership.State.WORLD : VerifiedMembership.State.PRIVATE));
         }
         check.accept(name + " conserved", markers == (marked ? 2 : 0) && blocks == length - (multi ? 2 : 1));
         for (var part : parts) {
             var key = IsolationRuntime.key(part);
             container.removeSubLevel(part, SubLevelRemovalReason.REMOVED);
             container.processSubLevelRemovals();
-            var after = state.registry().snapshot(key);
-            check.accept(name + " removed " + key + " registry=" + after, container.getSubLevel(key.id()) == null
-                && !state.registry().contains(key)
-                && !tx.blocked(key, null));
+            check.accept(name + " removed " + key, container.getSubLevel(key.id()) == null
+                && state.membership().stateOf(key) == VerifiedMembership.State.ABSENT);
         }
-        check.accept(name + " clean", tx.failedTokens().isEmpty() && !tx.active());
     }
 }

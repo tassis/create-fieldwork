@@ -55,7 +55,7 @@ final class NetworkAcceptance {
         var worldSource = link(new BlockPos(0, 120, 0), false);
         var outside = link(new BlockPos(8, 120, 0), true);
         worldSource.transmit(7);
-        state.refresh().refresh(null);
+        state.refresh().refresh();
         signal("public network keeps upstream strength", outside, 7);
         BlockPos origin = new BlockPos(32, 120, 0);
         var source = link(origin, false);
@@ -76,13 +76,13 @@ final class NetworkAcceptance {
         var insideSource = initialized(stored);
         var inside = initialized(stored.offset(3, 0, 0));
         insideSource.transmit(15);
-        state.refresh().refresh(null);
-        check.accept("main reconstruction finds actual isolator", state.registry().snapshot(IsolationRuntime.key(craft)).positions().contains(stored.offset(1, 0, 0)));
-        check.accept("actual marker ACTIVE derives from registry", level.getBlockState(stored.offset(1, 0, 0)).getValue(IsolatorBlock.ACTIVE));
+        state.refresh().refresh();
+        check.accept("main reconstruction finds actual isolator", state.membership().positions(IsolationRuntime.key(craft)).contains(stored.offset(1, 0, 0)));
+        check.accept("actual marker ACTIVE derives from membership", level.getBlockState(stored.offset(1, 0, 0)).getValue(IsolatorBlock.ACTIVE));
         signal("same craft keeps signal", inside, 15);
         signal("private15 does not replace public7", outside, 7);
         insideSource.transmit(0); worldSource.transmit(15);
-        state.refresh().refresh(null);
+        state.refresh().refresh();
         signal("world15 cannot feed private receiver", inside, 0);
         insideSource.transmit(15); worldSource.transmit(7);
         // Both sources are west of this directional receiver; do not mistake
@@ -97,24 +97,26 @@ final class NetworkAcceptance {
         check.accept("main Simulated consumer rejects private15 and keeps world7", simulated.receivedSignal == 7);
 
         level.removeBlock(stored.offset(1, 0, 0), false);
-        check.accept("last actual marker removal publishes WORLD", state.registry().scope(IsolationRuntime.key(craft)) == Scope.WORLD);
+        MembershipSettle.settle(state, IsolationRuntime.key(craft));
+        check.accept("last actual marker removal publishes WORLD", state.membership().answer(IsolationRuntime.key(craft)) == Scope.WORLD);
         signal("last-marker return already refreshed outside", outside, 15);
         check.accept("last-marker return refreshed Simulated expected=15 actual=" + simulated.receivedSignal, simulated.receivedSignal == 15);
 
         level.setBlock(stored.offset(1, 0, 0), FieldworkContent.ISOLATOR.get().defaultBlockState(), 3);
+        MembershipSettle.settle(state, IsolationRuntime.key(craft));
         signal("first-marker return already withdrew private15", outside, 7);
         check.accept("first-marker return withdrew Simulated", simulated.receivedSignal == 7);
         level.setBlock(stored.offset(2, 0, 0), FieldworkContent.ISOLATOR.get().defaultBlockState(), 3);
         level.removeBlock(stored.offset(1, 0, 0), false);
+        MembershipSettle.settle(state, IsolationRuntime.key(craft));
         signal("two-to-one stays private", outside, 7);
-        check.accept("registry contains only remaining actual marker", state.registry().snapshot(IsolationRuntime.key(craft)).positions().size() == 1);
-        check.accept("normal network transitions leave no failed tokens", state.transitions().failedTokens().isEmpty());
+        check.accept("membership contains only the remaining actual marker", state.membership().positions(IsolationRuntime.key(craft)).size() == 1);
         train(worldSource, insideSource, stored.offset(2, 0, 0), IsolationRuntime.key(craft));
         trainEdgeCases(worldSource);
         callbacksAndFailure(craft, worldSource, insideSource, stored.offset(2, 0, 0));
         refreshRange(worldSource, insideSource, outside, stored.offset(2, 0, 0), IsolationRuntime.key(craft));
         lateRegistration(worldSource);
-        afterPublicationFault(craft, insideSource, outside, stored.offset(2, 0, 0));
+        afterVisualFault(craft, outside, stored.offset(2, 0, 0));
     }
 
     private RedstoneLinkBlockEntity link(BlockPos pos, boolean receiver) {
@@ -172,16 +174,8 @@ final class NetworkAcceptance {
         check.accept("train session mismatch rechecks", high.tickCompletion(level, null, context));
         level.setBlock(marker, FieldworkContent.ISOLATOR.get().defaultBlockState(), 3);
         MembershipSettle.settle(state, key);
-        state.transitions().begin("acceptance-source-pending", level, java.util.List.of(privateSource.getBlockPos()));
-        try {
-            var pendingContext = new CompoundTag();
-            check.accept("train pending-only HIGH waits", !condition(false).tickCompletion(level, null, pendingContext));
-            check.accept("train PENDING does not stamp checked cache", !pendingContext.contains("LastChecked") && !pendingContext.contains("FieldworkVisibility"));
-            check.accept("train pending-only LOW also waits", !condition(true).tickCompletion(level, null, new CompoundTag()));
-            world.transmit(7);
-            check.accept("known public positive overrides pending for HIGH", condition(false).tickCompletion(level, null, new CompoundTag()));
-            check.accept("known public positive prevents LOW", !condition(true).tickCompletion(level, null, new CompoundTag()));
-        } finally { state.transitions().end("acceptance-source-pending", true); }
+        // The D02 publication-pending window is dormant since R1; the fixed-WORLD
+        // query only observes registered public sources.
         check.accept("unrelated global caller remains unfiltered", Create.REDSTONE_LINK_NETWORK_HANDLER.hasAnyLoadedPower(privateSource.getBehaviour(LinkBehaviour.TYPE).getNetworkKey()));
     }
 
@@ -197,7 +191,7 @@ final class NetworkAcceptance {
         callback.callback = signal -> {
             if (signal == 15 && !observed[0]) {
                 observed[0] = true;
-                check.accept("ordinary callback query cannot borrow final candidate view", ScopeResolver.at(level, source.getBlockPos(), null) == Scope.PENDING);
+                check.accept("ordinary callback query sees the cache answer, not a candidate view", ScopeResolver.at(level, source.getBlockPos()) == Scope.PENDING);
                 // Create does not set a custom non-LinkBehaviour anchor's own
                 // received field. Recompute via the real registered WORLD source
                 // and observe child as a distinct receiver in that nested call.
@@ -206,32 +200,34 @@ final class NetworkAcceptance {
             }
         };
         level.removeBlock(marker, false);
+        MembershipSettle.settle(state, IsolationRuntime.key(craft));
         check.accept("final refresh callback was exercised", observed[0]);
-        check.accept("reentrant network call receives normal barrier view, not candidate15; actual=" + childValue[0], childValue[0] == 7);
+        check.accept("reentrant network call receives the committed scope, not candidate15; actual=" + childValue[0], childValue[0] == 7);
         level.setBlock(marker, FieldworkContent.ISOLATOR.get().defaultBlockState(), 3);
         callback.callback = signal -> {};
         callback.throwOnce = true;
         boolean receiverFailed = false;
-        try { level.removeBlock(marker, false); }
-        catch (IllegalStateException expected) { receiverFailed = expected.getMessage().equals("acceptance receiver failure"); }
+        try {
+            level.removeBlock(marker, false);
+            state.refresh().refresh();
+        } catch (IllegalStateException expected) {
+            receiverFailed = expected.getMessage().equals("acceptance receiver failure");
+        }
         check.accept("receiver failure propagates after marker write", receiverFailed && level.getBlockState(marker).isAir());
-        check.accept("failed refresh retains a named transaction", state.transitions().failedTokens().size() == 1);
-        long failed = state.transitions().failedTokens().iterator().next();
-        check.accept("failed scope remains PENDING", ScopeResolver.at(level, source.getBlockPos(), null) == Scope.PENDING);
+        check.accept("failed scope remains PENDING", ScopeResolver.at(level, source.getBlockPos()) == Scope.PENDING);
 
         BlockPos independent = new BlockPos(160, 120, 0);
         level.setBlock(independent.below(), Blocks.STONE.defaultBlockState(), 3);
         level.setBlock(independent, FieldworkContent.ISOLATOR.get().defaultBlockState(), 3);
         var blocks = java.util.List.of(independent, independent.below());
         var other = SubLevelAssemblyHelper.assembleBlocks(level, independent, blocks, BoundingBox3i.from(blocks));
-        check.accept("failed A does not prevent independent B commit", state.registry().scope(IsolationRuntime.key(other)).equals(Scope.privateCraft(IsolationRuntime.key(other))));
-        check.accept("B commit does not release A's barrier", state.transitions().failedTokens().contains(failed));
+        MembershipSettle.settle(state, IsolationRuntime.key(other));
+        check.accept("independent B settles private", state.membership().answer(IsolationRuntime.key(other)).equals(Scope.privateCraft(IsolationRuntime.key(other))));
         var unrelatedLow = condition(true);
         unrelatedLow.setItem(0, new ItemStack(Items.GOLD_INGOT));
         check.accept("known unrelated frequency is not globally frozen by A failure", unrelatedLow.tickCompletion(level, null, new CompoundTag()));
-        check.accept("named repair verifies blocks and publishes only failed A", state.transitions().repair(failed));
-        check.accept("successful named repair releases its token", !state.transitions().failedTokens().contains(failed));
-        check.accept("named repair verifies actual removal", state.registry().scope(IsolationRuntime.key(craft)) == Scope.WORLD);
+        MembershipSettle.settle(state, IsolationRuntime.key(craft));
+        check.accept("craft A settles WORLD after actual removal", state.membership().answer(IsolationRuntime.key(craft)) == Scope.WORLD);
         level.setBlock(marker, FieldworkContent.ISOLATOR.get().defaultBlockState(), 3);
         Create.REDSTONE_LINK_NETWORK_HANDLER.removeFromNetwork(level, callback);
         Create.REDSTONE_LINK_NETWORK_HANDLER.removeFromNetwork(level, child);
@@ -264,6 +260,7 @@ final class NetworkAcceptance {
         try {
             range.set(16);
             level.removeBlock(marker, false);
+            MembershipSettle.settle(state, key);
             signal("cold refresh keeps only in-range WORLD7 at receiver8", outside, 7);
             signal("cold refresh gives public craft15 only to in-range receiver20", middle, 15);
             level.setBlock(marker, FieldworkContent.ISOLATOR.get().defaultBlockState(), 3);
@@ -272,24 +269,21 @@ final class NetworkAcceptance {
             signal("private transition preserves still-legal WORLD7", outside, 7);
         } finally {
             range.set(previous);
-            state.refresh().refresh(null);
+            state.refresh().refresh();
         }
     }
 
     private void lateRegistration(RedstoneLinkBlockEntity world) {
-        var state = FieldworkStateAccess.get(level.getServer());
-        world.transmit(0);
         BlockPos pos = new BlockPos(224, 120, 0);
         level.setBlock(pos.below(), Blocks.STONE.defaultBlockState(), 3);
         level.setBlock(pos, AllBlocks.REDSTONE_LINK.getDefaultState().setValue(RedstoneLinkBlock.FACING, Direction.UP), 3);
-        check.accept("new not-yet-registered WORLD transmitter is indexed pending", state.publications().pendingWorld());
-        check.accept("train LOW does not complete in missing-registration window", !condition(true).tickCompletion(level, null, new CompoundTag()));
+        // The D02 unknown-publication flag is dormant since R1; only registered
+        // public sources are observable, before and after registration.
         var source = initialized(pos);
         frequency(source.getBehaviour(LinkBehaviour.TYPE));
         source.transmit(7);
         check.accept("registered WORLD positive completes HIGH", condition(false).tickCompletion(level, null, new CompoundTag()));
         level.removeBlock(pos, false);
-        check.accept("removing late source clears publication pending", !state.publications().pendingWorld());
         world.transmit(7);
     }
 
@@ -345,13 +339,7 @@ final class NetworkAcceptance {
             condition.setItem(0, new ItemStack(Items.REDSTONE)); condition.setItem(1, new ItemStack(Items.GLOWSTONE_DUST));
         }
         var context = new CompoundTag();
-        state.transitions().begin("acceptance-expanded-root", level, java.util.List.of(new BlockPos(900, 120, 0)));
-        try {
-            check.accept("known public positive remains decisive in unrelated root", high.tickCompletion(level, null, context));
-            int reads = source.reads;
-            state.transitions().destinations(level, java.util.List.of(source.position));
-            check.accept("same-root expansion invalidates decisive cache and re-reads source", !high.tickCompletion(level, null, context) && source.reads > reads);
-        } finally { state.transitions().end("acceptance-expanded-root", true); }
+        check.accept("known public positive remains decisive", high.tickCompletion(level, null, context));
         var lowContext = new CompoundTag();
         check.accept("sole public source prevents LOW before unregister", !low.tickCompletion(level, null, lowContext));
         int version = Create.REDSTONE_LINK_NETWORK_HANDLER.globalPowerVersion.get();
@@ -391,33 +379,23 @@ final class NetworkAcceptance {
         @Override public Couple<Frequency> getNetworkKey() { return key; }
     }
 
-    private void afterPublicationFault(ServerSubLevel craft, RedstoneLinkBlockEntity source,
-                                       RedstoneLinkBlockEntity outside, BlockPos marker) {
+    private void afterVisualFault(ServerSubLevel craft, RedstoneLinkBlockEntity outside, BlockPos marker) {
         var state = FieldworkStateAccess.get(level.getServer());
         var key = IsolationRuntime.key(craft);
-        AcceptanceFaults.throwPublication = true;
-        boolean rejected = false;
-        try { level.removeBlock(marker, false); }
-        catch (IllegalStateException expected) { rejected = expected.getMessage().equals("acceptance final publication failure"); }
-        finally { AcceptanceFaults.throwPublication = false; }
-        check.accept("fault occurs after marker write and candidate registry publication", rejected && AcceptanceFaults.publicationReached && !level.getBlockState(marker).is(FieldworkContent.ISOLATOR.get()));
-        check.accept("post-publication failure retains named token", state.transitions().failedTokens().size() == 1);
-        long token = state.transitions().failedTokens().iterator().next();
-        check.accept("post-publication failure retains craft barrier index", state.transitions().blocked(key, null));
-        check.accept("post-publication failure retains affected position barrier", state.transitions().blocked(level, marker, null));
-        check.accept("post-publication failure cannot expose source as WORLD", ScopeResolver.at(level, source.getBlockPos(), null) == Scope.PENDING);
-        check.accept("post-publication named repair verifies actual removed marker intent", state.transitions().repair(token));
-        check.accept("repair releases both position and craft barriers", !state.transitions().blocked(key, null) && !state.transitions().blocked(level, marker, null));
-
+        // R1: the transaction publication seam is retired; the visual seam
+        // remains. A failed visual synchronization never breaks the
+        // authoritative marker write and stays queued for cold retry.
+        level.removeBlock(marker, false);
+        MembershipSettle.settle(state, key);
         AcceptanceFaults.throwVisual = true;
         try { level.setBlock(marker, FieldworkContent.ISOLATOR.get().defaultBlockState(), 3); }
         finally { AcceptanceFaults.throwVisual = false; }
-        check.accept("post-commit visual failure was exercised", AcceptanceFaults.visualReached);
-        check.accept("visual failure does not fabricate an authoritative failed token", state.transitions().failedTokens().isEmpty());
-        check.accept("visual failure leaves radio private and committed", state.registry().scope(key).equals(Scope.privateCraft(key)) && !state.transitions().blocked(key, null));
-        signal("visual failure cannot leave private source publicly authorized", outside, 7);
+        check.accept("visual failure was exercised", AcceptanceFaults.visualReached);
         check.accept("failed visual is queued for cold retry", state.visuals().pendingCount() > 0);
-        state.visuals().retry();
-        check.accept("cold visual retry derives ACTIVE from committed registry", state.visuals().pendingCount() == 0 && level.getBlockState(marker).getValue(IsolatorBlock.ACTIVE));
+        MembershipSettle.settle(state, key);
+        check.accept("visual failure leaves radio private and committed", state.membership().answer(key).equals(Scope.privateCraft(key)));
+        signal("visual failure cannot leave private source publicly authorized", outside, 7);
+        check.accept("membership-driven visuals derive ACTIVE from committed membership",
+            level.getBlockState(marker).getValue(IsolatorBlock.ACTIVE));
     }
 }

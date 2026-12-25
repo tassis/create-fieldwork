@@ -370,8 +370,8 @@ final class S0ProbeAcceptance {
     private String registrySnapshot(ServerSubLevel sub) {
         try {
             var state = FieldworkStateAccess.get(level.getServer());
-            var snapshot = state.registry().snapshot(IsolationRuntime.key(sub));
-            return snapshot.status() + " positions=" + snapshot.positions();
+            var key = IsolationRuntime.key(sub);
+            return state.membership().stateOf(key) + " positions=" + state.membership().positions(key);
         } catch (RuntimeException error) {
             return "error:" + error;
         }

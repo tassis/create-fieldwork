@@ -41,16 +41,20 @@ final class DualMarkerAcceptance {
         var craft = SubLevelAssemblyHelper.assembleBlocks(level, origin, positions, BoundingBox3i.from(positions));
         var key = IsolationRuntime.key(craft); var stored = craft.getPlot().getCenterBlock();
         var state = FieldworkStateAccess.get(level.getServer());
-        check.accept("mixed marker assembly reconstructs both positions", state.registry().snapshot(key).positions().size() == 2);
+        MembershipSettle.settle(state, key);
+        check.accept("mixed marker assembly reconstructs both positions", state.membership().positions(key).size() == 2);
         check.accept("smart marker ACTIVE normalized", level.getBlockState(stored.east()).getValue(IsolatorBlock.ACTIVE));
         level.removeBlock(stored, false);
-        check.accept("smart marker alone retains PRIVATE", state.registry().scope(key).equals(Scope.privateCraft(key)));
+        MembershipSettle.settle(state, key);
+        check.accept("smart marker alone retains PRIVATE", state.membership().answer(key).equals(Scope.privateCraft(key)));
         level.setBlock(stored.east(), FieldworkContent.ISOLATOR.get().defaultBlockState(), 3);
-        check.accept("smart to ordinary swap remains ready private", state.registry().scope(key).equals(Scope.privateCraft(key)) && state.registry().snapshot(key).positions().size() == 1);
+        MembershipSettle.settle(state, key);
+        check.accept("smart to ordinary swap remains ready private", state.membership().answer(key).equals(Scope.privateCraft(key)) && state.membership().positions(key).size() == 1);
         level.setBlock(stored.east(), FieldworkContent.BRASS_ISOLATOR.get().defaultBlockState(), 3);
-        check.accept("ordinary to smart swap retains marker membership", state.registry().snapshot(key).positions().size() == 1);
+        MembershipSettle.settle(state, key);
+        check.accept("ordinary to smart swap retains marker membership", state.membership().positions(key).size() == 1);
         level.removeBlock(stored.east(), false);
-        check.accept("removing final smart marker restores WORLD", state.registry().scope(key) == Scope.WORLD);
-        check.accept("mixed marker mutations leave no failed tokens", state.transitions().failedTokens().isEmpty());
+        MembershipSettle.settle(state, key);
+        check.accept("removing final smart marker restores WORLD", state.membership().answer(key) == Scope.WORLD);
     }
 }

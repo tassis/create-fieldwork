@@ -270,7 +270,7 @@ tasks.register('verifyFieldworkAcceptance') {
 tasks.matching { it.name == 'runFieldworkAcceptanceServer' }.configureEach {
     doFirst {
         def phase = providers.gradleProperty('acceptancePhase').getOrElse('core')
-        if (!(phase in ['core', 'network', 'refresh', 'movement', 'controller-work', 'controller-index', 'lifecycle', 'split', 'packed', 'seed', 'reload', 'binding', 'binding-faults', 'binding-reset', 'binding-seed', 'binding-reload', 'schematic', 'scribing', 'scribing-reload', 's0', 's1', 's2'])) throw new GradleException('Unknown acceptance phase')
+        if (!(phase in ['core', 'network', 'refresh', 'movement', 'controller-work', 'controller-index', 'lifecycle', 'split', 'packed', 'seed', 'reload', 'binding', 'binding-reset', 'binding-seed', 'binding-reload', 'schematic', 'scribing', 'scribing-reload', 's0'])) throw new GradleException('Unknown acceptance phase')
         if (phase.endsWith('reload') && !providers.gradleProperty('acceptanceKeepWorld').isPresent()) {
             throw new GradleException('Acceptance reload requires -PacceptanceKeepWorld')
         }

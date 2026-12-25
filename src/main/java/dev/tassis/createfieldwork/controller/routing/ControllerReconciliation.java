@@ -3,7 +3,6 @@ package dev.tassis.createfieldwork.controller.routing;
 import com.simibubi.create.Create;
 import com.simibubi.create.content.redstone.link.IRedstoneLinkable;
 import com.simibubi.create.content.redstone.link.controller.LinkedControllerServerHandler;
-import dev.tassis.createfieldwork.isolator.lifecycle.TransitionCoordinator;
 import dev.tassis.createfieldwork.platform.FieldworkServerState;
 import dev.tassis.createfieldwork.wireless.refresh.RefreshScope;
 import dev.tassis.createfieldwork.wireless.scope.Scope;
@@ -27,7 +26,7 @@ final class ControllerReconciliation {
         this.sources = sources;
     }
 
-    RefreshScope stage(ControllerSources.Selection selection, TransitionCoordinator.View view) {
+    RefreshScope stage(ControllerSources.Selection selection) {
         RefreshScope changed = selection.networks();
         var work = selection.endpoints();
 
@@ -39,7 +38,7 @@ final class ControllerReconciliation {
             }
 
             try {
-                changed = changed.union(sources.reconcileOneView(association.level(), link, view));
+                changed = changed.union(sources.reconcileOne(association.level(), link));
             } catch (RuntimeException | Error error) {
                 for (int remaining = index; remaining < work.size(); remaining++) {
                     if (sources.endpoints.containsKey(work.get(remaining))) {
@@ -113,18 +112,17 @@ final class ControllerReconciliation {
     }
 
     boolean reconcileEndpoint(ServerLevel level, IRedstoneLinkable endpoint) {
-        var changed = sources.reconcileOneView(level, endpoint, null);
+        var changed = sources.reconcileOne(level, endpoint);
         refreshReconciled(changed);
         return !changed.isEmpty();
     }
 
-    RefreshScope reconcileOne(ServerLevel level, IRedstoneLinkable endpoint,
-                              TransitionCoordinator.View view) {
+    RefreshScope reconcileOne(ServerLevel level, IRedstoneLinkable endpoint) {
         if (!(endpoint instanceof ControllerEndpoint tagged)) {
             return RefreshScope.none();
         }
 
-        Scope next = sources.scope(level, tagged, view);
+        Scope next = sources.scope(level, tagged);
         var previous = tagged.fieldwork$publishedNetwork();
         boolean sameNetwork = previous != null
             && previous.isFrequency(level.dimension(), endpoint.getNetworkKey());
@@ -190,7 +188,7 @@ final class ControllerReconciliation {
 
         try {
             state.invalidateVisibility();
-            state.refresh().refresh(null, scope);
+            state.refresh().refresh(scope);
         } catch (RuntimeException | Error error) {
             sources.reconcileRetry = sources.reconcileRetry.union(scope);
             throw error;
@@ -210,7 +208,7 @@ final class ControllerReconciliation {
         for (var endpoint : new ArrayList<>(selected)) {
             var association = sources.endpoints.get(endpoint);
             if (association != null) {
-                changed = changed.union(sources.reconcileOneView(association.level(), endpoint, null));
+                changed = changed.union(sources.reconcileOne(association.level(), endpoint));
             }
         }
 

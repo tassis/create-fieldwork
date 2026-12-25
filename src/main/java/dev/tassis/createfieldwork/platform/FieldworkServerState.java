@@ -1,8 +1,6 @@
 package dev.tassis.createfieldwork.platform;
 
-import dev.tassis.createfieldwork.isolator.state.IsolationRegistry;
 import dev.tassis.createfieldwork.isolator.state.VerifiedMembership;
-import dev.tassis.createfieldwork.isolator.lifecycle.TransitionCoordinator;
 import dev.tassis.createfieldwork.wireless.refresh.WirelessRefresh;
 import dev.tassis.createfieldwork.wireless.train.TrainConditionQuery;
 import dev.tassis.createfieldwork.controller.routing.ControllerSources;
@@ -20,7 +18,6 @@ import java.util.UUID;
 public final class FieldworkServerState {
     private final Runnable threadCheck;
     private MinecraftServer server;
-    private TransitionCoordinator transitions;
     private WirelessRefresh refresh;
     private TrainConditionQuery trainQuery;
     private PlayerSessions playerSessions;
@@ -32,7 +29,6 @@ public final class FieldworkServerState {
     private VerifiedMembership membership;
     private final ChunkEventOrder chunkEvents = new ChunkEventOrder();
     private final UUID session = UUID.randomUUID();
-    private final IsolationRegistry registry;
     private long visibilityEpoch;
     private boolean closed;
 
@@ -48,7 +44,6 @@ public final class FieldworkServerState {
 
     FieldworkServerState(Runnable threadCheck) {
         this.threadCheck = Objects.requireNonNull(threadCheck, "threadCheck");
-        registry = new IsolationRegistry(this::checkThread, this::invalidateVisibility);
     }
 
     public void checkThread() {
@@ -63,12 +58,7 @@ public final class FieldworkServerState {
         return chunkEvents;
     }
 
-    public IsolationRegistry registry() {
-        checkThread();
-        return registry;
-    }
-
-    /** Lazy verified-membership cache (docs/design/verified-membership.md §5); since the S2-B flip it answers ScopeResolver.craft() once begun. */
+    /** Lazy verified-membership cache (docs/design/verified-membership.md §5); since R1 the sole ScopeResolver authority. */
     public VerifiedMembership membership() {
         checkThread();
         if (membership == null) {
@@ -87,12 +77,10 @@ public final class FieldworkServerState {
         return visibilityEpoch;
     }
 
+    /** D02 visibility epoch (design §7): re-keyed by membership scope changes and transmitter publication events. */
     public void invalidateVisibility() {
         checkThread();
         visibilityEpoch++;
-        if (publications != null) {
-            publications.reclassify();
-        }
     }
     public SourcePublications publications() {
         checkThread();
@@ -100,11 +88,6 @@ public final class FieldworkServerState {
             publications = new SourcePublications(this);
         }
         return publications;
-    }
-    /** Non-callback commit stamp: all throwable reclassification must precede barrier release. */
-    public void publicationCommitted() {
-        checkThread();
-        visibilityEpoch++;
     }
     public VisualUpdates visuals() {
         checkThread();
@@ -119,13 +102,6 @@ public final class FieldworkServerState {
             throw new IllegalStateException("No runtime server in this state");
         }
         return server;
-    }
-    public TransitionCoordinator transitions() {
-        checkThread();
-        if (transitions == null) {
-            transitions = new TransitionCoordinator(this);
-        }
-        return transitions;
     }
     public WirelessRefresh refresh() {
         checkThread();
@@ -192,12 +168,8 @@ public final class FieldworkServerState {
             return;
         }
         chunkEvents.clear();
-        registry.clear();
         if (membership != null) {
             membership.clear();
-        }
-        if (transitions != null) {
-            transitions.clear();
         }
         if (playerSessions != null) {
             playerSessions.clear();

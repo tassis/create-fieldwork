@@ -5,7 +5,7 @@ import com.simibubi.create.content.redstone.link.IRedstoneLinkable;
 import com.simibubi.create.content.redstone.link.LinkBehaviour;
 import com.simibubi.create.content.redstone.link.RedstoneLinkBlockEntity;
 import dev.simulated_team.simulated.content.blocks.redstone.AbstractLinkedReceiverBlockEntity;
-import dev.tassis.createfieldwork.isolator.lifecycle.TransitionCoordinator;
+import dev.tassis.createfieldwork.isolator.state.MarkerPosition;
 import dev.tassis.createfieldwork.wireless.scope.ScopeResolver;
 import net.minecraft.server.level.ServerLevel;
 
@@ -17,8 +17,7 @@ import java.util.Set;
 /** One Create network receiver pass; Simulated discovery is reported to the owner. */
 final class CreateReceiverRefreshPass {
     void run(ServerLevel level, RefreshScope.Selection selection,
-             TransitionCoordinator.View view, WirelessRefresh owner,
-             Set<TransitionCoordinator.Position> movedReceivers) {
+             WirelessRefresh owner, Set<MarkerPosition> movedReceivers) {
         Set<IRedstoneLinkable> endpoints = Collections.newSetFromMap(new IdentityHashMap<>());
         var networks = Create.REDSTONE_LINK_NETWORK_HANDLER.networksIn(level);
         if (selection.all()) {
@@ -51,11 +50,10 @@ final class CreateReceiverRefreshPass {
                 var key = endpoint.getNetworkKey();
                 boolean selected = selection.includes(key)
                     && (!selection.filtered(key)
-                    || selection.accepts(key, ScopeResolver.endpoint(level, endpoint, view)));
+                    || selection.accepts(key, ScopeResolver.endpoint(level, endpoint)));
                 if (selected) {
                     owner.invoke(
                         endpoint,
-                        view,
                         () -> Create.REDSTONE_LINK_NETWORK_HANDLER.updateNetworkOf(level, endpoint)
                     );
                 }

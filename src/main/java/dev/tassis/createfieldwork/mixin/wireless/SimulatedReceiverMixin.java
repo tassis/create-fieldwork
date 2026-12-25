@@ -33,6 +33,6 @@ public abstract class SimulatedReceiverMixin {
         var receiver = (BlockEntity) (Object) this;
         if (!(receiver.getLevel() instanceof ServerLevel level)) return strength;
         var state = FieldworkStateAccess.get(level.getServer());
-        return ScopeResolver.direct(level, sender, receiver.getBlockPos(), state.refresh().currentView()) ? strength : 0;
+        return ScopeResolver.direct(level, sender, receiver.getBlockPos()) ? strength : 0;
     }
 }

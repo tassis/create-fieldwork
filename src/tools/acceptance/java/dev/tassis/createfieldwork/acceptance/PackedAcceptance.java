@@ -63,7 +63,8 @@ final class PackedAcceptance {
         container.removeSubLevel(craft, SubLevelRemovalReason.REMOVED);
         var loaded = SubLevelSerializer.fullyLoad(level, data);
         check.accept("real serializer restores packed fixture isolated=" + isolated, loaded != null);
-        var scope = state.registry().scope(IsolationRuntime.key(loaded));
+        MembershipSettle.settle(state, IsolationRuntime.key(loaded));
+        var scope = state.membership().answer(IsolationRuntime.key(loaded));
         check.accept("packed marker identity, not BE count, determines scope isolated=" + isolated,
             scope.equals(isolated ? Scope.privateCraft(IsolationRuntime.key(loaded)) : Scope.WORLD));
         if (isolated) {
@@ -80,7 +81,6 @@ final class PackedAcceptance {
             condition(false).tickCompletion(level, null, new CompoundTag()) == !isolated);
         container.removeSubLevel(loaded, SubLevelRemovalReason.REMOVED);
         container.processSubLevelRemovals();
-        check.accept("packed load leaves no failed token isolated=" + isolated, state.transitions().failedTokens().isEmpty());
     }
 
     private RedstoneLinkCondition condition(boolean low) {
