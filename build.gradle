@@ -80,14 +80,13 @@ tasks.register('verifyShippingIsolation') {
         def archive = tasks.named('jar', Jar).get().archiveFile.get().asFile
         new java.util.zip.ZipFile(archive).withCloseable { zip ->
             def forbidden = zip.entries().findAll { entry ->
-                entry.name.contains('/bindingprobe/') || entry.name.contains('/acceptance/') ||
-                    entry.name.contains('/probe/') || entry.name.contains('/pondersmoke/') ||
-                    entry.name.startsWith('fieldwork_ponder_smoke') || entry.name.startsWith('fieldwork_binding_probe') ||
-                    entry.name.startsWith('fieldwork_acceptance') || entry.name.startsWith('fieldwork_probe')
+                entry.name.contains('/acceptance/') || entry.name.contains('/pondersmoke/') ||
+                    entry.name.startsWith('fieldwork_ponder_smoke') ||
+                    entry.name.startsWith('fieldwork_acceptance')
             }
             if (forbidden) throw new GradleException("Non-shipping drivers leaked into JAR: ${forbidden*.name}")
             def metadata = zip.getInputStream(zip.getEntry('META-INF/neoforge.mods.toml')).getText('UTF-8')
-            if (metadata.contains('fieldwork_binding_probe') || metadata.contains('fieldwork_acceptance') || metadata.contains('fieldwork_probe') || metadata.contains('fieldwork_ponder_smoke')) {
+            if (metadata.contains('fieldwork_acceptance') || metadata.contains('fieldwork_ponder_smoke')) {
                 throw new GradleException('Test-driver metadata leaked into shipping JAR')
             }
             if (zip.getEntry('LICENSE') == null) throw new GradleException('Shipping JAR must include LICENSE')
@@ -149,14 +148,9 @@ tasks.named('check') { dependsOn 'verifyShippingIsolation' }
 tasks.named('check') { dependsOn 'compilePonderSmokeJava' }
 
 sourceSets {
-    testmod
     acceptanceTool {
         java.srcDirs = ['src/tools/acceptance/java']
         resources.srcDirs = ['src/tools/acceptance/resources']
-    }
-    bindingProbeTool {
-        java.srcDirs = ['src/tools/binding-probe/java']
-        resources.srcDirs = ['src/tools/binding-probe/resources']
     }
     ponderSmoke {
         java.srcDirs = ['src/tools/ponder-smoke/java']
@@ -164,23 +158,16 @@ sourceSets {
     }
 }
 configurations {
-    testmodImplementation.extendsFrom implementation
-    testmodCompileOnly.extendsFrom compileOnly
-    testmodRuntimeOnly.extendsFrom runtimeOnly
     testCompileOnly.extendsFrom compileOnly
     acceptanceToolImplementation.extendsFrom implementation
     acceptanceToolCompileOnly.extendsFrom compileOnly
     acceptanceToolRuntimeOnly.extendsFrom runtimeOnly
-    bindingProbeToolImplementation.extendsFrom implementation
-    bindingProbeToolCompileOnly.extendsFrom compileOnly
-    bindingProbeToolRuntimeOnly.extendsFrom runtimeOnly
     ponderSmokeImplementation.extendsFrom implementation
     ponderSmokeCompileOnly.extendsFrom compileOnly
     ponderSmokeRuntimeOnly.extendsFrom runtimeOnly
 }
 dependencies {
     acceptanceToolImplementation sourceSets.main.output
-    bindingProbeToolImplementation sourceSets.main.output
     ponderSmokeImplementation sourceSets.main.output
     // Pure refresh selections expose Create's native frequency/Couple types.
     // Unit tests need the already-audited nested class libraries, not another
@@ -197,18 +184,14 @@ if (providers.gradleProperty('ponderCreateOnly').isPresent()) {
 
 neoForge {
     version = neo_version
-    addModdingDependenciesTo sourceSets.testmod
     addModdingDependenciesTo sourceSets.acceptanceTool
-    addModdingDependenciesTo sourceSets.bindingProbeTool
     addModdingDependenciesTo sourceSets.ponderSmoke
 
     mods {
         "${mod_id}" {
             sourceSet sourceSets.main
         }
-        fieldwork_probe { sourceSet sourceSets.testmod }
         fieldwork_acceptance { sourceSet sourceSets.acceptanceTool }
-        fieldwork_binding_probe { sourceSet sourceSets.bindingProbeTool }
         fieldwork_ponder_smoke { sourceSet sourceSets.ponderSmoke }
     }
 
@@ -223,25 +206,6 @@ neoForge {
             loadedMods = [mods."${mod_id}"]
             gameDirectory = project.file('run-client')
         }
-        server {
-            server()
-            loadedMods = [mods."${mod_id}"]
-            gameDirectory = project.file('run-server')
-            programArgument '--nogui'
-        }
-        scopeProbeServer {
-            server()
-            sourceSet = sourceSets.testmod
-            // Historical prototype baseline must not stack its behavior mixins
-            // on the now-functional main implementation. Main acceptance is a
-            // separate run below and explicitly excludes this research mod.
-            loadedMods = [mods.fieldwork_probe]
-            gameDirectory = project.file('run-scope-probe')
-            programArgument '--nogui'
-            systemProperty 'mixin.debug.export', 'true'
-            systemProperty 'mixin.debug.countInjections', 'true'
-            systemProperty 'fieldwork.probe.phase', providers.gradleProperty('probePhase').getOrElse('suite')
-        }
         fieldworkAcceptanceServer {
             server()
             sourceSet = sourceSets.acceptanceTool
@@ -251,14 +215,6 @@ neoForge {
             systemProperty 'mixin.debug.export', 'true'
             systemProperty 'mixin.debug.countInjections', 'true'
             systemProperty 'fieldwork.acceptance.phase', providers.gradleProperty('acceptancePhase').getOrElse('core')
-        }
-        bindingProbeServer {
-            server()
-            sourceSet = sourceSets.bindingProbeTool
-            loadedMods = [mods."${mod_id}", mods.fieldwork_binding_probe]
-            gameDirectory = project.file('run-binding-probe')
-            programArgument '--nogui'
-            systemProperty 'fieldwork.binding.phase', providers.gradleProperty('bindingPhase').getOrElse('seed')
         }
         fieldworkPonderClient {
             client()
@@ -297,38 +253,6 @@ tasks.register('verifyFieldworkPonder') {
     }
 }
 
-tasks.register('verifyBindingProbe') {
-    dependsOn 'runBindingProbeServer'
-    doLast {
-        def report = new groovy.json.JsonSlurper().parse(file('run-binding-probe/result.json'))
-        if (report.kind != 'experimental-binding-prototype' || report.status != 'passed' ||
-                report.phase != providers.gradleProperty('bindingPhase').getOrElse('seed') ||
-                !report.assertions || report.assertions.size() != (report.phase == 'seed' ? 41 : 39) ||
-                report.assertions.any { it.passed != true }) {
-            throw new GradleException("Binding prototype failed or mismatched: ${report}")
-        }
-        def log = file('run-binding-probe/logs/latest.log').text
-        if (!log.contains('All dimensions are saved') || log.contains('Exception stopping the server') ||
-                !file('run-binding-probe/state-closed.txt').isFile()) {
-            throw new GradleException('Binding prototype save/state close not established')
-        }
-        logger.lifecycle("EXPERIMENTAL binding prototype passed: ${report.assertions.size()} assertions; NOT production acceptance")
-    }
-}
-tasks.matching { it.name == 'runBindingProbeServer' }.configureEach {
-    doFirst {
-        def phase = providers.gradleProperty('bindingPhase').getOrElse('seed')
-        if (!(phase in ['seed', 'reload'])) throw new GradleException('Unknown binding prototype phase')
-        if (phase == 'reload' && !providers.gradleProperty('bindingKeepWorld').isPresent()) {
-            throw new GradleException('Binding reload requires -PbindingKeepWorld')
-        }
-        delete file('run-binding-probe/result.json')
-        delete file('run-binding-probe/state-closed.txt')
-        if (!providers.gradleProperty('bindingKeepWorld').isPresent()) delete file('run-binding-probe/binding-world')
-        copy { from 'src/tools/binding-probe/server.properties'; into 'run-binding-probe' }
-    }
-}
-
 tasks.register('verifyFieldworkAcceptance') {
     dependsOn 'runFieldworkAcceptanceServer'
     doLast {
@@ -354,42 +278,6 @@ tasks.matching { it.name == 'runFieldworkAcceptanceServer' }.configureEach {
         delete file('run-fieldwork-acceptance/state-closed.txt')
         if (!providers.gradleProperty('acceptanceKeepWorld').isPresent()) delete file('run-fieldwork-acceptance/acceptance-world')
         copy { from 'src/tools/acceptance/server.properties'; into 'run-fieldwork-acceptance' }
-    }
-}
-
-tasks.register('verifyScopeProbe') {
-    dependsOn 'runScopeProbeServer'
-    doLast {
-        def result = file('run-scope-probe/scope-probe-result.json')
-        if (!result.isFile()) throw new GradleException('Probe exited without a result')
-        def report = new groovy.json.JsonSlurper().parse(result)
-        if (report.status != 'passed') throw new GradleException("Scope probe failed: ${report.failure}")
-        if (report.mainImplementationLoaded != false) throw new GradleException('Research probe must not load the main implementation; use verifyFieldworkAcceptance for main behavior')
-        if (report.phase != providers.gradleProperty('probePhase').getOrElse('suite')) {
-            throw new GradleException('Probe result phase does not match requested run')
-        }
-        def log = file('run-scope-probe/logs/latest.log').text
-        if (log.contains('Exception stopping the server') || !log.contains('All dimensions are saved')) {
-            throw new GradleException('Probe assertions ran, but server shutdown/save failed; inspect latest.log')
-        }
-        if (report.expectedUnsafeObservation == true) {
-            logger.warn('EXPECTED UNSAFE negative control reproduced; this is not a safety acceptance.')
-        }
-        logger.lifecycle("Scope probe passed: ${report.assertions.size()} assertions")
-    }
-}
-tasks.matching { it.name == 'runScopeProbeServer' }.configureEach {
-    doFirst {
-        def phase = providers.gradleProperty('probePhase').getOrElse('suite')
-        if (!(phase in ['suite', 'seed', 'reload', 'seed-multi', 'reload-multi', 'seed-failure', 'reload-failure', 'controller', 'controller-motion', 'edges', 'recovery', 'train', 'train-player'])) {
-            throw new GradleException("Unknown probe phase: ${phase}")
-        }
-        if (phase.startsWith('reload') && !providers.gradleProperty('probeKeepWorld').isPresent()) {
-            throw new GradleException('Reload requires -PprobeKeepWorld; refusing to delete its fixture world')
-        }
-        delete file('run-scope-probe/scope-probe-result.json')
-        if (!providers.gradleProperty('probeKeepWorld').isPresent()) delete file('run-scope-probe/probe-world')
-        copy { from 'src/testmod/server.properties'; into 'run-scope-probe' }
     }
 }
 
