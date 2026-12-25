@@ -50,6 +50,7 @@ after S2/S3 land.
 ## Development and verification
 
 - [Production acceptance](testing/redstone-link-isolator-acceptance.md): main-only results, installer evidence, player observations, pending checks.
+- [R1 transaction-layer removal plan](plans/r1-transaction-removal/plan.md): one-shot removal stage plan (R1 build green, R2 acceptance matrix green, R3 docs) for moving scope queries entirely onto the verified-membership cache; preconditions, open decisions and the task checklist live there.
 - [v0.2 server binding](testing/v02-server-binding.md): production managed-controller routing, persistence and fault evidence, separate from the experiment.
 - [Controller player fixes](testing/controller-player-fixes.md): accepted airborne control, physical lectern checks, native channel UI and channel-preserving self-craft unbinding.
 - [v0.2 schematic comparison](testing/schematic-client-v02.md): implementation/headless evidence, engineering limits and the pending owner client matrix.
@@ -66,7 +67,6 @@ after S2/S3 land.
 ### Current dependency research
 
 - [Ponder introduction reference](research/2026-11-14-ponder-reference.md): read-only inspection of the owner-supplied local Draconic Insight implementation, Create-provided libraries and Fieldwork-specific client/runtime boundaries.
-- [0.3.0 Ponder introduction plan](plans/v0.3.0-ponder/plan.md): implementation intent and layered verification; current executed results and remaining player gates are tracked in its checklist and the production acceptance record.
 - [Create schematic ownership and copying](research/2026-11-13-schematic-copy.md): pinned owner/file semantics, fresh construction, server/client dependencies and bounded native probe. The owner declined copying; findings are reference, not an active feature or multiplayer/client acceptance.
 
 ## Historical research

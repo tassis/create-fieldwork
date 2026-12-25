@@ -94,10 +94,10 @@ reference. Its current local Ponder client setup, plugin, generated structure
 resources and non-shipping smoke harness were inspected read-only. Relevant files
 include uncommitted work, so its HEAD alone does not identify the reference.
 
-See the [reference investigation](../research/2026-11-14-ponder-reference.md),
-[prospective implementation plan](../plans/v0.3.0-ponder/plan.md), and
-[continuation checklist](../plans/v0.3.0-ponder/checklist.yaml). The present update
-records scope and implementation intent. The subsequently authorized Ponder
-implementation and executed checks are recorded in the
-[production acceptance record](../testing/redstone-link-isolator-acceptance.md#two-airship-teaching-and-print-only-table--2026-11-14).
-The default version is unchanged and no release is published.
+See the [reference investigation](../research/2026-11-14-ponder-reference.md). The
+present update records scope and implementation intent. The subsequently
+authorized Ponder implementation and executed checks are recorded in the
+[production acceptance record](../testing/redstone-link-isolator-acceptance.md#two-airship-teaching-and-print-only-table--2026-11-14);
+the implementation plan and continuation checklist were removed after execution
+completed, and the remaining player gates stay recorded in the acceptance
+record. The default version is unchanged and no release is published.
