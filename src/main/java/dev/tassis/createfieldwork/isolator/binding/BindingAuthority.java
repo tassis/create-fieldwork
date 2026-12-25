@@ -1,5 +1,7 @@
 package dev.tassis.createfieldwork.isolator.binding;
 
+import dev.ryanhcode.sable.api.sublevel.SubLevelContainer;
+import dev.ryanhcode.sable.sublevel.ServerSubLevel;
 import dev.tassis.createfieldwork.isolator.smart.BrassIsolatorBlockEntity;
 import dev.tassis.createfieldwork.isolator.state.CraftKey;
 import dev.tassis.createfieldwork.platform.FieldworkServerState;
@@ -11,6 +13,7 @@ import net.minecraft.server.level.ServerLevel;
 import net.minecraft.world.level.ChunkPos;
 import net.minecraft.world.level.Level;
 
+import java.util.Collection;
 import java.util.HashMap;
 import java.util.HashSet;
 import java.util.Map;
@@ -84,6 +87,36 @@ public final class BindingAuthority {
         state.checkThread();
         for (var entity : chunk.getBlockEntities().values())
             if (entity instanceof BrassIsolatorBlockEntity be) entries.put(new Location(level.dimension(), be.getBlockPos()), be);
+        rebuild();
+    }
+    /**
+     * Block-driven cold re-index for crafts whose scope just changed (design §5).
+     * A Sable holding reload can re-materialize plot chunks out of order, so a BE's
+     * chunk event may fire before its craft re-registers and {@code currentCraft()}
+     * is still null; the entry is then dropped and never re-added, leaving a stale
+     * grant unpruned. Re-scan each craft's loaded plot for brass BEs and rebuild
+     * once, so revocations that landed while a craft was unloaded are compacted
+     * here. This is the post-R1 successor of the transaction {@code candidate()}:
+     * membership scope changes key it, never a transaction, and it is never called
+     * on queries.
+     */
+    public void reindexCrafts(Collection<CraftKey> keys) {
+        state.checkThread();
+        for (var key : keys) {
+            var level = state.server().getLevel(key.dimension());
+            if (level == null) continue;
+            SubLevelContainer container;
+            try {
+                container = SubLevelContainer.getContainer(level);
+            } catch (RuntimeException error) {
+                continue;
+            }
+            if (container == null || !(container.getSubLevel(key.id()) instanceof ServerSubLevel craft) || craft.isRemoved()) continue;
+            for (var holder : craft.getPlot().getLoadedChunks())
+                for (var entity : holder.getChunk().getBlockEntities().values())
+                    if (entity instanceof BrassIsolatorBlockEntity be)
+                        entries.put(new Location(level.dimension(), be.getBlockPos()), be);
+        }
         rebuild();
     }
     public Scope scope(UUID id, ServerLevel source) {

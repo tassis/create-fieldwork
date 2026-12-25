@@ -201,6 +201,10 @@ public final class VerifiedMembership {
             crafts.add(key);
         }
         refreshQueued.clear();
+        // §5 cache re-derivation: a scope change re-indexes the crafts' brass BEs
+        // from blocks before the refresh, compacting grants revoked while a craft
+        // was unloaded (the block-driven successor of the transaction candidate()).
+        state.bindings().reindexCrafts(crafts);
         var scope = state.refresh().affected(levels, crafts, Set.of());
         if (!scope.isEmpty()) state.refresh().refresh(scope);
     }
