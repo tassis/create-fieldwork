@@ -88,6 +88,9 @@ The only bundled server run is the acceptance-only `runFieldworkAcceptanceServer
 ./scripts/gradle-docker.sh verifyFieldworkAcceptance -PacceptancePhase=packed
 ./scripts/gradle-docker.sh verifyFieldworkAcceptance -PacceptancePhase=schematic
 ./scripts/gradle-docker.sh verifyFieldworkAcceptance -PacceptancePhase=s0
+./scripts/gradle-docker.sh verifyFieldworkAcceptance -PacceptancePhase=revalidate
+./scripts/gradle-docker.sh verifyFieldworkAcceptance -PacceptancePhase=transitions
+./scripts/gradle-docker.sh verifyFieldworkAcceptance -PacceptancePhase=retry
 # Consecutive independent JVMs; do not reset the world between them
 ./scripts/gradle-docker.sh verifyFieldworkAcceptance -PacceptancePhase=scribing
 ./scripts/gradle-docker.sh verifyFieldworkAcceptance -PacceptancePhase=scribing-reload -PacceptanceKeepWorld

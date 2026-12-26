@@ -80,6 +80,13 @@ All train conditions observe same-frequency public WORLD sources across loaded d
 
 PRIVATE sources are invisible. PENDING must not become false and accidentally complete Low. Only this condition/call site is adapted; other global callers retain upstream behavior.
 
+`SourcePublications` tracks loaded transmitter positions through native
+registration. A known different frequency or verified PRIVATE scope excludes
+a pending transmitter. Unknown frequency remains potentially relevant.
+`TrainConditionQuery` checks these positions even when the frequency bucket
+is empty and continues searching other dimensions for a confirmed WORLD
+positive. Registration, unload and stale-position removal update visibility.
+
 A server-owned source-visibility epoch and session stamp invalidate cache on scope-only changes and pending begin/expansion/release. PENDING does not commit a new checked version; a new server session invalidates old stamps. Unregistered-source load windows and last-member removal require independent tests. No Train/Carriage membership index is part of V1.
 
 ## 3. Scope invariants
@@ -113,7 +120,7 @@ MinecraftServer instance
    ├─ ControllerSources       server provenance and published entry scope
    ├─ PlayerSessions          player UUID/session → validated controller input provenance and lifecycle
    ├─ WirelessRefresh         dirty dimension/frequency work and update frames
-   └─ SourcePublications      source publication/visibility state (dormant)
+   └─ SourcePublications      pending transmitter positions and known frequencies
 ```
 
 | Component | Responsibility |
@@ -145,7 +152,7 @@ count/private flag.
 UNVERIFIED ──scan sees a marker (any coverage)──────────────→ PRIVATE(positions)
 UNVERIFIED ──scan, no marker, FULL coverage + one-tick guard→ WORLD
 UNVERIFIED ──scan, coverage/guard unmet─────────────────────→ UNVERIFIED (PENDING; backoff retry)
-WORLD ──coverage basis lost / cadence revalidate────────────→ UNVERIFIED (fail closed)
+WORLD ──revalidation finds incomplete coverage, no marker───→ UNVERIFIED (fail closed)
 observer remove / orphan backstop ─────────────────────────→ ABSENT (PENDING; entry dropped)
 ```
 
@@ -247,23 +254,21 @@ D01.
 
 Normal changes at T re-derive membership and refresh receivers on the post-tick
 loop; the settle is event-driven with a cadence backstop rather than a fixed T+1
-deadline (N6 soft). Native receiver registration can follow the write; merge the
-pre/post frequency footprint and include the moved Create receiver at its new
-position even before native registration. Final refresh is always Create before
-Simulated. Only previously legal cache may linger; new signals and control use
-current authorization.
+deadline (N6 soft). Native receiver registration can follow the write. A moved
+receiver can retain a previously legal value through that window. New signals
+and control use current authorization. Refresh runs Create before Simulated.
 
-A receiver writer that keeps throwing is not rollbackable: the affected claim
-fails closed (PENDING) and the failure is logged with diagnostics. Already-observed
-mechanical effects are not undone, no general redstone/mechanical rollback is
-promised, and a thrown upstream exception is never hidden.
+The membership drain logs recoverable publication failures and retries the
+affected batch with capped backoff. Its keys answer PENDING during backoff.
+The retry re-evaluates current authorization. Already-observed mechanical
+effects can persist and a thrown write leaves output unconfirmed.
 
 ## 9. Scoped wireless refresh
 
 - Stable pair queries never enumerate endpoints. Enumeration belongs to lifecycle/scope/controller transitions.
 - Use endpoint snapshots and frequency buckets in affected server levels, covering old/new sides and receivers outside the craft. Remove dead entries safely outside live iteration.
 - Use audited upstream update adapters, including LinkBehaviour `newPosition`/callback semantics; do not reinvent aggregation or spread one receiver's result to another.
-- Refresh Simulated direct consumers after Create within the same T+1 deadline.
+- Refresh Simulated direct consumers after Create in the same pass.
 - Merge dirty work, iterate snapshots and bound reentry. Failure to stabilize keeps the affected claim fail-closed and logs output status, without freezing unrelated craft.
 
 Immutable `RefreshScope` selections use dimension → frequency set or

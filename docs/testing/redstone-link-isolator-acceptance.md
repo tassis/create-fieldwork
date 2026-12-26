@@ -2,7 +2,7 @@
 
 ## Status and evidence boundary
 
-Recorded through 2026-12-25. Production main implements the verified-membership
+Recorded through 2026-12-26. Production main implements the verified-membership
 cache as the sole scope authority (R1 removed the eager transaction layer), the
 actual isolator/BE and recipe, Create/Simulated filters, per-receiver scoped
 refresh, two-tier controller routing with event-driven reconciliation,
@@ -10,6 +10,86 @@ fixed-WORLD train conditions, block-driven binding re-indexing, the standalone
 incomplete-allocation guard, the development scribing-table slice and client
 Ponder teaching below. Client/GUI, multiplayer, real-explosion and complete
 lifecycle acceptance remain incomplete.
+
+### Natural server tick checks — 2026-12-26
+
+These checks exercise production main on Minecraft 1.21.1, NeoForge 21.1.257,
+Create 6.0.10, Sable 2.0.5 and Aeronautics bundled 1.3.2. The driver prepares
+the initial signal and forces the world chunks for its assemblies. After the
+operation under test it observes normal server ticks without advancing
+membership, registering endpoints, retransmitting to repair output or forcing
+visual updates. The older synchronous lifecycle and split fixtures still use
+setup helpers. Their counts alone cannot establish convergence times.
+
+- **Refresh failure.** A driver fault at the entry to the production
+  post-tick receiver refresh threw twice. An early run showed that an
+  unrelated successful publication reset the failure count. After correction,
+  the warnings reported attempts 1 and 2 with delays of 10 and 20 ticks.
+  The affected source answered PENDING and the receiver retained 9.
+  An independent craft published 15 on the second failure tick. After the
+  fault cleared, the original receiver recovered to 15 at +31 after marker
+  removal. This covers failure before a write. Partial writes and a
+  permanently throwing receiver were not exercised.
+- **Revalidation.** A two-block assembly reached WORLD at driver tick 22.
+  The query at 221 did not cause an early completion. The query at 222
+  enqueued the check, which finished at 223. Of 24 new live assemblies,
+  12 were still waiting when eight more arrived. All 32 subsequently reached
+  WORLD. The isolator placed at 226 was indexed PRIVATE at 228. Removing it
+  invalidated the claim immediately and WORLD returned at 229. The driver
+  deliberately saturated the queue. Ordinary play has not demonstrated
+  starvation. The 200-tick threshold is query eligibility, with queue time
+  measured separately.
+- **Split.** Removing a beam block triggered native heatmap splitting.
+  The moved Create receiver retained its previous 15 at +1 (PENDING) and
+  +2 (WORLD) while absent from the network. At +3 it registered and reported
+  0 without another source or 9 with the weaker WORLD transmitter. Changing
+  the original PRIVATE source to 12 left each result unchanged.
+- **Disassembly.** In both cases the parent returned to the world with
+  ACTIVE still set and the transmitter unregistered. At +1 ACTIVE cleared,
+  the transmitter registered and the receiver reported 15 through +7.
+  These are observations on the pinned stack, without a fixed settle deadline.
+- **Packed transmitters.** The real serializer consumed synthetic
+  `keepPacked` flags. During unresolved registration both High and Low
+  waited unless another WORLD positive completed High. At +4 the restored
+  transmitter was registered at strength 15. The train condition saw WORLD
+  power, accepted Low for PRIVATE-only and reconsidered the pending context.
+  The test does not measure how often packed loading occurs in play.
+- **Dimension separation.** The lifecycle driver placed the same UUID in
+  Overworld and Nether containers simultaneously. The Nether claim became
+  PRIVATE, invalidated, returned to WORLD and was removed while the Overworld
+  entry remained WORLD. These are synchronous membership checks.
+- **Coverage boundary.** Static inspection of Sable 2.0.5 found additions
+  in `LevelPlot.addChunkHolder` and clearing in `LevelPlot.onRemove`.
+  No independent live-plot chunk unload was reproduced or simulated.
+  Whole-craft removal and reload are separate scenarios. The
+  [membership rules](../design/verified-membership.md) retain the coverage
+  gate for marker-free WORLD publication.
+
+The Docker wrapper ran `clean build` with Java 21 and Gradle 9.2.1.
+JUnit passed 150 tests with zero skips, errors or failures. Shipping
+isolation passed. Both packaged mixin configurations require all injections
+by default and the JAR includes the repository license. The local
+`create_fieldwork-neoforge-1.21.1-0.1.0.jar` SHA-256 is
+`daf3e4d6c1f047c7413c6881dd032b4f20942b68c2108553feb6f7b83239660c`.
+The following 21 production-main phases passed with complete saves and
+server-state close. Each reload used a separate JVM and the preceding world.
+The 1,571 assertions include repeated driver preconditions.
+
+| Phase | Assertions | Phase | Assertions |
+|---|---:|---|---:|
+| retry | 17 | revalidate | 20 |
+| transitions | 52 | packed | 41 |
+| lifecycle | 33 | network | 149 |
+| refresh | 65 | split | 100 |
+| binding | 174 | binding-reset | 52 |
+| binding-seed / binding-reload | 28 / 25 | seed / reload | 21 / 22 |
+| controller-index | 41 | controller-work | 13 |
+| movement | 71 | s0 | 12 |
+| schematic | 374 | scribing / scribing-reload | 237 / 24 |
+
+The network and refresh phases include Simulated receivers. The new
+heatmap timing measurements use Create receivers. No client, multiplayer,
+packaged-server or performance run is claimed here.
 
 ### Verified-membership rollout and R1/R2 acceptance — 2026-12-24/25
 

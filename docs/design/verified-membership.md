@@ -92,6 +92,16 @@ Everything else is cache. Queries are O(1) map reads (N3); the first query for a
 unseen craft materializes a scan entry (restart recovery) and answers PENDING
 until the scan resolves.
 
+**Dimension separation.** Entries, scan/revalidate/coverage queues and the
+failed-refresh batch are all keyed by the full `CraftKey` (dimension + UUID), and
+observer removal re-derives the key from the removed craft's own level. A
+same-UUID craft in another dimension therefore can never reuse an entry, disturb
+a settled claim, or be removed by a foreign observer event; a cross-dimension
+query materializes independently and answers PENDING until its own scan
+resolves. State lives on one logical server's `FieldworkServerState` and is
+rebuilt from the container after a restart (seed/reload acceptance phases), so a
+cross-server restart never reuses stale claims.
+
 ## 4. Verification rules (asymmetric risk)
 
 The two published claims — WORLD and PRIVATE — have opposite risk profiles;
@@ -125,12 +135,18 @@ rules follow the asymmetry.
   sufficient and PRIVATE is never delayed. Stale PRIVATE claims are tolerated;
   they are repaired by events and the next scan.
 - **Invalidation.** Event-driven first: observer remove → teardown; marker
-  callback → `UNVERIFIED`; a WORLD claim whose coverage basis is lost (plot chunk
-  unload) → `UNVERIFIED`. Cadence backstop: any queried WORLD claim revalidates
+  callback → `UNVERIFIED`. Cadence backstop: any queried WORLD claim revalidates
   at most once per **M=200** server ticks per craft (`REVALIDATE_INTERVAL`,
   matching the controller safety-sweep precedent), amortized on the post-tick
   loop. S0 found no externally inducible silent mutation path, so M stays a
-  backstop. Query cost stays O(1) (N3): revalidation is a queue append.
+  backstop. A WORLD lookup at least 200 ticks after the last successful scan
+  enqueues the key once and returns the verified answer. Repeated lookups
+  preserve the original queue time. The threshold determines eligibility.
+  Actual completion also depends on the next query and the FIFO backlog.
+  Every scan checks coverage against live plot holders. The Sable 2.0.5
+  `LevelPlot` audit found holder addition during assembly and expansion and
+  list clearing during whole-craft removal. It identified no independent
+  plot-chunk unload operation on a live craft.
 - **Refresh.** Only scope-affecting state changes (ABSENT/UNVERIFIED↔
   PRIVATE↔WORLD) enqueue `WirelessRefresh` work; receivers may retain previously
   legal cached output until the refresh lands, which the contract already allows.
@@ -148,7 +164,7 @@ All seams are public; there are no Sable lifecycle mixins.
 | Craft add/remove | `SubLevelObserver` (`addObserver`) | assembly, disassembly, split (a split is a series of native child assemblies/removals), unload (`UNLOADED`), removal (`REMOVED`) |
 | Server load | first query per craft materializes a scan entry | restart reconstruction is the normal lazy path, not an exceptional one |
 | Marker identity change | vanilla `IsolatorBlock.onPlace/onRemove`, BE `onLoad` → `IsolationRuntime.markerChanged` → `VerifiedMembership.markerChanged` | player placement/break, transfer-time changes, Sable-internal `moved=true` writes |
-| Chunk load/unload | existing `FieldworkChunkEvents` wiring | coverage-basis loss for WORLD claims; re-scan scheduling |
+| Chunk load/unload | `FieldworkChunkEvents` | Maintains publication, receiver and binding indexes. Whole-craft loss uses the observer above. |
 | Cadence | existing `ServerTickEvent.Post` → `postTick()` loop | bounded residual for silent mutation paths; orphan/ghost reconcile backstop |
 
 The post-tick loop (`postTick()`) drains a scan queue and a revalidate queue
@@ -157,6 +173,20 @@ guard and coverage gate, and runs a periodic reconcile sweep
 (`RECONCILE_INTERVAL=100`) for entries whose UUID left the container without an
 observer remove (`ORPHAN_AFTER_TICKS=2` drops them). Coverage-unconfirmable scans
 back off to `COVERAGE_RETRY_INTERVAL=200` instead of re-enqueueing every tick.
+
+When revalidation work is pending, four of the 16 slots are reserved for it.
+Revalidation can also use any remaining scan slots. With no due work, all 16
+slots are available for scans. Both queues snapshot only their budgeted prefix.
+Marker invalidation cancels a pending cadence check and queues a fresh scan.
+
+If binding re-indexing, affected-network selection or refresh throws a runtime
+exception or linkage error, the failed batch retains its craft keys. Queries
+for those keys return PENDING during backoff. Entering and leaving backoff
+invalidates train visibility. Retry uses the current block and network state.
+The delay starts at 10 ticks and increases by 10 per failure up to 100 ticks.
+Warnings include attempt number, affected count and delay. New publications
+drain separately from a due retry. Their success cannot reset a pending retry.
+An output write failure leaves actual output unconfirmed.
 
 ### 5.1 Binding cache re-derivation on scope change
 
@@ -220,9 +250,8 @@ or candidate view.
 - Controller/session/lectern mixins (broader vanilla targets, out of scope here).
 - `WirelessRefresh` (the dirty/pending 8-pass drain survives; `View`/`Permit`/
   `Frame` are gone), the publication layer re-triggered by verification events,
-  `SourcePublications` D02 machinery (**dormant**: `pendingWorld()` is
-  permanently false and `TrainConditionQuery` keeps reading it; no check asserts
-  it true), the binding layer, visuals (`VisualUpdates`, low-frequency),
+  `SourcePublications` tracking for D02 pending transmitters during native
+  registration, the binding layer, visuals (`VisualUpdates`, low-frequency),
   `IsolationRuntime.markers` scan, vanilla marker callbacks.
 
 **Contract invariants re-checked:** 1–7 all hold (no scanning during evaluation;
@@ -250,9 +279,9 @@ policy, D01/D02/D03.
 
 | Risk | Direction | Bound | Mitigation |
 |---|---|---|---|
-| Stale WORLD claim via a silent mutation path (raw chunk writes — theoretical; in-ship build/explosion closed by S0) | Dangerous | Cadence revalidation (≤M ticks) + coverage-basis invalidation | S0 found no silent mutation path: every observed mutation was event-covered. M=200 backstop stays |
+| Stale WORLD claim via a silent mutation path (theoretical raw chunk writes) | Dangerous | First eligible query at age ≥200 ticks plus queue latency | S0 found events for all observed mutations. Each scan checks coverage. |
 | Materialization race (scan mid content-restoration) | Dangerous if unguarded | R1 guard + full coverage | S0 confirmed synchronous materialization within the triggering call on every exercised path; guard set to one tick |
-| Partial plot coverage on very large ships | PENDING latency only | Coverage-gated WORLD; chunk-load-triggered re-scan | Cadence; owner-accepted windows |
+| Partial plot coverage on very large ships | PENDING latency only | Coverage-gated WORLD; queue/cadence re-scans | Cadence; owner-accepted windows |
 | Behavioral assumption drift (observer timing, coverage semantics, tick seam) | Silent | — | Assumptions are acceptance-testable phases instead of load-time mixin descriptors; upgrade governance (artifacts.lock + audit re-run) still applies to remaining mixins |
 | Failed Sable allocation occupies a plot | Same-tick retry can fail | Deny unverified scope; leave plot ownership to Sable | No guarantee of upstream cleanup or recovery time |
 | PENDING windows (a few ticks) | UX | Owner-approved 2026-12-24 | — |
