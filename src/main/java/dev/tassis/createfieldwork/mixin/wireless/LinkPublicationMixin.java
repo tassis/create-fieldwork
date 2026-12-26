@@ -18,6 +18,7 @@ public abstract class LinkPublicationMixin {
         var entity = (RedstoneLinkBlockEntity) (Object) this;
         if (!client && entity.getLevel() instanceof ServerLevel level && level.getServer().isSameThread()
             && SourcePublications.transmitter(entity.getBlockState()))
-            FieldworkStateAccess.get(level.getServer()).publications().expect(level, entity.getBlockPos(), false);
+            FieldworkStateAccess.get(level.getServer()).publications()
+                .expect(level, entity.getBlockPos(), SourcePublications.networkKey(entity));
     }
 }

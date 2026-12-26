@@ -38,6 +38,10 @@ public final class AcceptanceSuite {
     private BindingPersistenceAcceptance bindingPersistence;
     private ScribingTableAcceptance scribing;
     private S0ProbeAcceptance s0;
+    private TransitionAcceptance transition;
+    private TransitionAcceptance independent;
+    private PackedAcceptance packed;
+    private RevalidateAcceptance revalidate;
     private final List<Map<String, Object>> assertions = new ArrayList<>();
     private final String phase = System.getProperty("fieldwork.acceptance.phase", "core");
 
@@ -57,7 +61,9 @@ public final class AcceptanceSuite {
         if (phase.equals("binding-seed") || phase.equals("binding-reload")) bindingPersistence = new BindingPersistenceAcceptance(server.overworld(), this::check, phase);
         if (phase.equals("scribing") || phase.equals("scribing-reload"))
             scribing = new ScribingTableAcceptance(server.overworld(), this::check, phase.equals("scribing-reload"));
+        if (phase.equals("packed")) packed = new PackedAcceptance(server.overworld(), this::check);
         if (phase.equals("s0")) s0 = new S0ProbeAcceptance(server.overworld(), this::check);
+        if (phase.equals("revalidate")) revalidate = new RevalidateAcceptance(server.overworld(), this::check);
     }
 
     private void tick(ServerTickEvent.Post event) {
@@ -69,6 +75,21 @@ public final class AcceptanceSuite {
             if (bindingPersistence != null && !bindingPersistence.tick(ticks)) return;
             if (scribing != null && !scribing.tick(ticks)) return;
             if (s0 != null && !s0.tick(ticks)) return;
+            if (revalidate != null && !revalidate.tick(ticks)) return;
+            if (phase.equals("retry")) {
+                if (ticks == 20) {
+                    transition = new TransitionAcceptance(server.overworld(), this::check, 9);
+                    independent = new TransitionAcceptance(server.overworld(), this::check, 0);
+                }
+                transition.retryTick(ticks - 20, true);
+                independent.retryTick(ticks - 20, false);
+                if (ticks < 58) return;
+            }
+            if (phase.equals("transitions")) {
+                if (ticks == 20 || ticks == 48) transition = new TransitionAcceptance(server.overworld(), this::check, ticks == 20 ? 0 : 9);
+                transition.tick((ticks - 20) % 28);
+                if (ticks < 75) return;
+            }
             if (phase.equals("network")) {
                 new NetworkAcceptance(server.overworld(), this::check).run();
                 new ControllerAcceptance(server.overworld(), this::check).run();
@@ -82,7 +103,7 @@ public final class AcceptanceSuite {
                     return;
                 }
             }
-            if (phase.equals("packed")) new PackedAcceptance(server.overworld(), this::check).run();
+            if (packed != null && !packed.tick(ticks)) return;
             if (phase.equals("refresh")) new ScopedRefreshAcceptance(server.overworld(), this::check).run();
             if (phase.equals("movement")) new ControllerMovementAcceptance(server.overworld(), this::check).run();
             if (phase.equals("controller-work")) new ControllerWorkAcceptance(server.overworld(), this::check).run();

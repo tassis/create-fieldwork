@@ -78,6 +78,37 @@ final class LifecycleAcceptance {
         MembershipSettle.settle(state, directKey);
         check.accept("direct allocation settles marker-free WORLD craft",
             state.membership().answer(directKey) == Scope.WORLD);
+        // AC4: the same UUID queried in another dimension must never reuse this entry.
+        var nether = level.getServer().getLevel(net.minecraft.world.level.Level.NETHER);
+        check.accept("acceptance world exposes a second dimension", nether != null);
+        if (nether != null) {
+            var crossKey = new CraftKey(nether.dimension(), direct.getUniqueId());
+            check.accept("cross-dimension query with same UUID stays PENDING",
+                state.membership().answer(crossKey) == Scope.PENDING
+                    && state.membership().stateOf(crossKey) == VerifiedMembership.State.ABSENT);
+            check.accept("cross-dimension query does not disturb the settled entry",
+                state.membership().answer(directKey) == Scope.WORLD
+                    && state.membership().stateOf(directKey) == VerifiedMembership.State.WORLD);
+            var otherContainer = SubLevelContainer.getContainer(nether);
+            var twin = (ServerSubLevel) otherContainer.allocateSubLevel(direct.getUniqueId(), 0, 0, pose);
+            twin.getPlot().newEmptyChunk(twin.getPlot().getCenterChunk());
+            var alternate = twin.getPlot().getCenterBlock();
+            nether.setBlock(alternate, Blocks.STONE.defaultBlockState(), 3);
+            nether.setBlock(alternate.above(), FieldworkContent.ISOLATOR.get().defaultBlockState(), 3);
+            MembershipSettle.settle(state, crossKey);
+            check.accept("same UUID independent PRIVATE and WORLD publications",
+                state.membership().answer(crossKey).equals(Scope.privateCraft(crossKey))
+                    && state.membership().answer(directKey) == Scope.WORLD);
+            nether.removeBlock(alternate.above(), false);
+            check.accept("same UUID independent invalidation", state.membership().answer(crossKey) == Scope.PENDING
+                && state.membership().answer(directKey) == Scope.WORLD);
+            MembershipSettle.settle(state, crossKey);
+            check.accept("independent rescan", state.membership().answer(crossKey) == Scope.WORLD);
+            otherContainer.removeSubLevel(twin, SubLevelRemovalReason.REMOVED);
+            otherContainer.processSubLevelRemovals();
+            check.accept("same UUID independent removal", state.membership().stateOf(crossKey) == VerifiedMembership.State.ABSENT
+                && state.membership().answer(directKey) == Scope.WORLD);
+        }
         level.setBlock(directCenter, Blocks.STONE.defaultBlockState(), 3);
         level.setBlock(directMarker, FieldworkContent.ISOLATOR.get().defaultBlockState(), 3);
         MembershipSettle.settle(state, directKey);

@@ -9,6 +9,7 @@ import dev.ryanhcode.sable.sublevel.storage.SubLevelRemovalReason;
 import dev.tassis.createfieldwork.isolator.lifecycle.IsolationRuntime;
 import dev.tassis.createfieldwork.platform.FieldworkServerState;
 import dev.tassis.createfieldwork.wireless.scope.Scope;
+import com.mojang.logging.LogUtils;
 import net.minecraft.core.BlockPos;
 import net.minecraft.resources.ResourceKey;
 import net.minecraft.server.MinecraftServer;
@@ -24,7 +25,6 @@ import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
 import java.util.TreeMap;
-import java.util.UUID;
 
 /**
  * Verified-membership cache (docs/design/verified-membership.md §§3–6): the
@@ -47,27 +47,40 @@ public final class VerifiedMembership {
     static final int REVALIDATE_INTERVAL = 200; // §4 cadence backstop (M)
     static final int GUARD_TICKS = 1;           // §11.2 materialization guard
     static final int SCAN_BUDGET_PER_TICK = 16; // amortized post-tick loop
+    /** AC5: slots of the per-tick budget reserved for due revalidations while the scan queue is busy. */
+    static final int REVALIDATE_BUDGET_RESERVE = 4;
     static final int ORPHAN_AFTER_TICKS = 2;    // handle gone without observer remove
     static final int RECONCILE_INTERVAL = 100;  // backstop sweep for silent ghosts
     static final int COVERAGE_RETRY_INTERVAL = 200; // S1(b): unconfirmable coverage must not spin
+    static final int REFRESH_RETRY_INTERVAL = 10;   // AC2: pacing for a failed drain retry
+    static final int REFRESH_RETRY_MAX_INTERVAL = 100; // AC2: retry pacing cap under persistent failure
 
     private static final class Entry {
         State state = State.UNVERIFIED;
         Set<BlockPos> positions = Set.of();
-        ResourceKey<Level> dimension;
         int materializedAt = -1;
         int settledAt = -1;
         int lastRevalidated = -1;
+        /** AC5: membership tick when this entry's due revalidation was first enqueued; -1 when not queued. */
+        int revalidateEnqueuedAt = -1;
         int absentSince = -1;
         String deferredReason = "";
     }
 
     private final FieldworkServerState state;
-    private final Map<UUID, Entry> entries = new LinkedHashMap<>();
-    private final LinkedHashSet<UUID> scanQueue = new LinkedHashSet<>();
-    private final LinkedHashSet<UUID> revalidateQueue = new LinkedHashSet<>();
-    private final TreeMap<Integer, LinkedHashSet<UUID>> coverageRetries = new TreeMap<>();
+    /** AC4: entries are keyed by the full {@link CraftKey} (dimension + UUID), so a same-UUID craft in another dimension can never reuse this entry. */
+    private final Map<CraftKey, Entry> entries = new LinkedHashMap<>();
+    private final LinkedHashSet<CraftKey> scanQueue = new LinkedHashSet<>();
+    private final LinkedHashSet<CraftKey> revalidateQueue = new LinkedHashSet<>();
+    private final TreeMap<Integer, LinkedHashSet<CraftKey>> coverageRetries = new TreeMap<>();
     private final LinkedHashSet<CraftKey> refreshQueued = new LinkedHashSet<>();
+    /** AC2: a failed drain batch is retained here and retried on a bounded cadence; it is never dropped. */
+    private final LinkedHashSet<CraftKey> refreshRetry = new LinkedHashSet<>();
+    private int refreshAttempts;
+    private int refreshRetryAt = -1;
+    /** AC5 diagnostics: revalidations completed and the last enqueue-to-completion latency in ticks. */
+    private int revalidationsCompleted;
+    private int lastRevalidateLatency = -1;
     private boolean begun;
     private int tick;
 
@@ -90,20 +103,19 @@ public final class VerifiedMembership {
             container.addObserver(new SubLevelObserver() {
                 @Override public void onSubLevelAdded(SubLevel added) {
                     if (!(added instanceof ServerSubLevel)) return;
-                    var entry = entries.computeIfAbsent(added.getUniqueId(), id -> new Entry());
-                    entry.dimension = added.getLevel().dimension();
+                    var key = new CraftKey(added.getLevel().dimension(), added.getUniqueId());
+                    var entry = entries.computeIfAbsent(key, id -> new Entry());
                     entry.materializedAt = tick;
-                    invalidate(entry, added.getUniqueId());
+                    invalidate(key, entry);
                 }
                 @Override public void onSubLevelRemoved(SubLevel removed, SubLevelRemovalReason reason) {
-                    var uuid = removed.getUniqueId();
-                    var dropped = entries.get(uuid);
+                    var key = new CraftKey(removed.getLevel().dimension(), removed.getUniqueId());
+                    var dropped = entries.remove(key);
                     if (dropped != null) {
-                        scopeChanged(new CraftKey(dropped.dimension, uuid), dropped.state, State.ABSENT);
+                        scopeChanged(key, dropped.state, State.ABSENT);
+                        scanQueue.remove(key);
+                        revalidateQueue.remove(key);
                     }
-                    entries.remove(uuid);
-                    scanQueue.remove(uuid);
-                    revalidateQueue.remove(uuid);
                 }
             });
         }
@@ -111,7 +123,9 @@ public final class VerifiedMembership {
 
     /** O(1) answer; the first query for an unseen craft materializes a scan (restart recovery). */
     public Scope answer(CraftKey key) {
-        var entry = entries.get(key.id());
+        // A verified block set alone cannot authorize a failed publication.
+        if (refreshRetry.contains(key)) return Scope.PENDING;
+        var entry = entries.get(key);
         if (entry == null) {
             entry = materialize(key);
             if (entry == null) return Scope.PENDING;
@@ -120,7 +134,10 @@ public final class VerifiedMembership {
             case ABSENT -> Scope.PENDING;
             case UNVERIFIED -> Scope.PENDING;
             case WORLD -> {
-                if (tick - entry.lastRevalidated >= REVALIDATE_INTERVAL) revalidateQueue.add(key.id());
+                if (tick - entry.lastRevalidated >= REVALIDATE_INTERVAL) {
+                    if (entry.revalidateEnqueuedAt < 0) entry.revalidateEnqueuedAt = tick;
+                    revalidateQueue.add(key);
+                }
                 yield Scope.WORLD;
             }
             case PRIVATE -> Scope.privateCraft(key);
@@ -133,10 +150,9 @@ public final class VerifiedMembership {
         var container = containerOf(level);
         if (container == null || !(container.getSubLevel(key.id()) instanceof ServerSubLevel)) return null;
         var entry = new Entry();
-        entry.dimension = key.dimension();
         entry.materializedAt = tick;
-        entries.put(key.id(), entry);
-        scanQueue.add(key.id());
+        entries.put(key, entry);
+        scanQueue.add(key);
         return entry;
     }
 
@@ -146,20 +162,23 @@ public final class VerifiedMembership {
         if (IsolatorBlocks.marker(level.getBlockState(pos)) != present) return; // stale event
         var craft = Sable.HELPER.getContaining(level, pos);
         if (craft == null) return; // no membership claim keys on this position
-        var entry = entries.get(craft.getUniqueId());
+        var key = new CraftKey(craft.getLevel().dimension(), craft.getUniqueId());
+        var entry = entries.get(key);
         if (entry == null || entry.state == State.ABSENT) return;
-        invalidate(entry, craft.getUniqueId());
+        invalidate(key, entry);
     }
 
-    private void invalidate(Entry entry, UUID uuid) {
+    private void invalidate(CraftKey key, Entry entry) {
         var before = entry.state;
+        revalidateQueue.remove(key);
+        entry.revalidateEnqueuedAt = -1;
         entry.state = State.UNVERIFIED;
         entry.positions = Set.of();
         entry.settledAt = -1;
         entry.absentSince = -1;
         entry.deferredReason = "";
-        scanQueue.add(uuid);
-        scopeChanged(new CraftKey(entry.dimension, uuid), before, State.UNVERIFIED);
+        scanQueue.add(key);
+        scopeChanged(key, before, State.UNVERIFIED);
     }
 
     public void postTick() {
@@ -167,46 +186,85 @@ public final class VerifiedMembership {
         tick++;
         if (tick % RECONCILE_INTERVAL == 0) reconcile();
         while (!coverageRetries.isEmpty() && coverageRetries.firstKey() <= tick) {
-            for (var uuid : coverageRetries.pollFirstEntry().getValue()) scanQueue.add(uuid);
+            for (var key : coverageRetries.pollFirstEntry().getValue()) scanQueue.add(key);
         }
-        int budget = SCAN_BUDGET_PER_TICK;
-        for (var uuid : List.copyOf(scanQueue)) {
-            if (budget-- <= 0) break;
-            scanQueue.remove(uuid);
-            var entry = entries.get(uuid);
+        // AC5: due revalidations keep a reserved slice of the per-tick budget so
+        // continuous scan work cannot starve them; the reserve applies only while
+        // the revalidate queue is non-empty, and unused scan budget flows to it.
+        int reserve = revalidateQueue.isEmpty() ? 0 : Math.min(REVALIDATE_BUDGET_RESERVE, SCAN_BUDGET_PER_TICK);
+        int scanBudget = SCAN_BUDGET_PER_TICK - reserve;
+        int scansDone = 0;
+        for (var key : scanQueue.stream().limit(scanBudget).toList()) {
+            scansDone++;
+            scanQueue.remove(key);
+            var entry = entries.get(key);
             if (entry == null) continue;
-            var craft = resolve(uuid, entry);
-            if (craft == null) { if (!orphan(uuid, entry)) scanQueue.add(uuid); continue; }
-            scan(entry, craft, uuid);
+            var craft = resolve(key, entry);
+            if (craft == null) { if (!orphan(key, entry)) scanQueue.add(key); continue; }
+            scan(key, entry, craft);
         }
-        for (var uuid : List.copyOf(revalidateQueue)) {
-            if (budget-- <= 0) break;
-            revalidateQueue.remove(uuid);
-            var entry = entries.get(uuid);
+        int revalidateBudget = reserve + (scanBudget - scansDone);
+        for (var key : revalidateQueue.stream().limit(revalidateBudget).toList()) {
+            revalidateQueue.remove(key);
+            var entry = entries.get(key);
             if (entry == null || entry.state != State.WORLD) continue;
-            var craft = resolve(uuid, entry);
-            if (craft == null) { if (!orphan(uuid, entry)) scanQueue.add(uuid); continue; }
-            scan(entry, craft, uuid);
+            var craft = resolve(key, entry);
+            if (craft == null) { if (!orphan(key, entry)) scanQueue.add(key); continue; }
+            scan(key, entry, craft);
+            if (entry.revalidateEnqueuedAt >= 0) {
+                lastRevalidateLatency = tick - entry.revalidateEnqueuedAt;
+                entry.revalidateEnqueuedAt = -1;
+                revalidationsCompleted++;
+            }
         }
         drainRefresh();
     }
 
-    /** §4: batch the refresh work queued by scope-affecting state changes into one post-tick pass. */
+    /**
+     * §4: batch the refresh work queued by scope-affecting state changes into one
+     * post-tick pass. AC2: a failed batch (index re-derivation, scope capture or the
+     * receiver refresh itself, including the 8-pass
+     * {@link dev.tassis.createfieldwork.wireless.refresh.WirelessRefresh.Unstable}
+     * budget) is retained and retried on a bounded, capped cadence instead of being
+     * dropped; receivers keep their last legal output because no zero-output write is
+     * ever issued for a failed batch, and persistent failures stay diagnosable in the
+     * server log with an attempt count.
+     */
     private void drainRefresh() {
-        if (refreshQueued.isEmpty()) return;
-        var levels = new HashSet<ResourceKey<Level>>();
-        var crafts = new HashSet<CraftKey>();
-        for (var key : refreshQueued) {
-            levels.add(key.dimension());
-            crafts.add(key);
-        }
+        var fresh = Set.copyOf(refreshQueued);
         refreshQueued.clear();
-        // §5 cache re-derivation: a scope change re-indexes the crafts' brass BEs
-        // from blocks before the refresh, compacting grants revoked while a craft
-        // was unloaded (the block-driven successor of the transaction candidate()).
-        state.bindings().reindexCrafts(crafts);
-        var scope = state.refresh().affected(levels, crafts, Set.of());
-        if (!scope.isEmpty()) state.refresh().refresh(scope);
+        if (refreshRetryAt >= 0 && tick >= refreshRetryAt && !refreshRetry.isEmpty()) {
+            // A failed receiver must not abort unrelated publications due on the same tick.
+            var retry = Set.copyOf(refreshRetry);
+            refreshRetry.clear();
+            refreshRetryAt = -1;
+            state.invalidateVisibility();
+            publish(retry);
+        }
+        if (!fresh.isEmpty()) publish(fresh);
+    }
+
+    private void publish(Set<CraftKey> crafts) {
+        var levels = new HashSet<ResourceKey<Level>>();
+        for (var key : crafts) levels.add(key.dimension());
+        try {
+            // §5 cache re-derivation: a scope change re-indexes the crafts' brass BEs
+            // from blocks before the refresh, compacting grants revoked while a craft
+            // was unloaded (the block-driven successor of the transaction candidate()).
+            state.bindings().reindexCrafts(crafts);
+            var scope = state.refresh().affected(levels, crafts, Set.of());
+            if (!scope.isEmpty()) state.refresh().refresh(scope);
+            // An unrelated publication can succeed while the failed batch is backing off.
+            if (refreshRetry.isEmpty()) refreshAttempts = 0;
+        } catch (RuntimeException | LinkageError error) {
+            refreshRetry.addAll(crafts);
+            state.invalidateVisibility();
+            refreshAttempts++;
+            var delay = Math.min(REFRESH_RETRY_INTERVAL * refreshAttempts, REFRESH_RETRY_MAX_INTERVAL);
+            if (refreshRetryAt < 0) refreshRetryAt = tick + delay;
+            LogUtils.getLogger().warn("Fieldwork scope refresh failed (attempt {}); {} craft(s) retained for retry in {} ticks",
+                refreshAttempts, crafts.size(), refreshRetryAt - tick, error);
+        }
     }
 
     /**
@@ -230,21 +288,21 @@ public final class VerifiedMembership {
 
     /** Backstop sweep for entries whose UUID left the container without an observer remove. */
     private void reconcile() {
-        for (var uuid : List.copyOf(entries.keySet())) {
-            var entry = entries.get(uuid);
+        for (var key : List.copyOf(entries.keySet())) {
+            var entry = entries.get(key);
             if (entry == null) continue;
-            if (resolve(uuid, entry) != null) continue;
-            if (entry.absentSince < 0 || !orphan(uuid, entry)) scanQueue.add(uuid);
+            if (resolve(key, entry) != null) continue;
+            if (entry.absentSince < 0 || !orphan(key, entry)) scanQueue.add(key);
         }
     }
 
     /** Container-authoritative handle resolution; O(1) lookup, fail-closed. */
-    private ServerSubLevel resolve(UUID uuid, Entry entry) {
-        var level = state.server().getLevel(entry.dimension);
+    private ServerSubLevel resolve(CraftKey key, Entry entry) {
+        var level = state.server().getLevel(key.dimension());
         if (level == null) return null;
         var container = containerOf(level);
         if (container == null) return null;
-        var sub = container.getSubLevel(uuid);
+        var sub = container.getSubLevel(key.id());
         return sub instanceof ServerSubLevel craft && !craft.isRemoved() ? craft : null;
     }
 
@@ -256,23 +314,22 @@ public final class VerifiedMembership {
         }
     }
 
-    private boolean orphan(UUID uuid, Entry entry) {
+    private boolean orphan(CraftKey key, Entry entry) {
         if (entry.absentSince < 0) {
             entry.absentSince = tick;
             var before = entry.state;
             entry.state = State.ABSENT;
-            scopeChanged(new CraftKey(entry.dimension, uuid), before, State.ABSENT);
+            scopeChanged(key, before, State.ABSENT);
             return false;
         }
         if (tick - entry.absentSince >= ORPHAN_AFTER_TICKS) {
-            entries.remove(uuid);
+            entries.remove(key);
             return true;
         }
         return false;
     }
 
-    private void scan(Entry entry, ServerSubLevel craft, UUID uuid) {
-        var key = new CraftKey(entry.dimension, uuid);
+    private void scan(CraftKey key, Entry entry, ServerSubLevel craft) {
         var before = entry.state;
         var markers = IsolationRuntime.markers(craft);
         if (!markers.isEmpty()) {
@@ -291,7 +348,7 @@ public final class VerifiedMembership {
             entry.state = State.UNVERIFIED;
             entry.positions = Set.of();
             entry.deferredReason = "";
-            scanQueue.add(uuid);
+            scanQueue.add(key);
             scopeChanged(key, State.WORLD, State.UNVERIFIED);
             return;
         }
@@ -306,14 +363,14 @@ public final class VerifiedMembership {
             return;
         }
         boolean guard = coverage == Coverage.FULL;
-        defer(entry, uuid, guard ? "guard" : "coverage-" + coverage.name().toLowerCase(Locale.ROOT),
+        defer(entry, key, guard ? "guard" : "coverage-" + coverage.name().toLowerCase(Locale.ROOT),
             guard ? 1 : COVERAGE_RETRY_INTERVAL);
     }
 
     /** S1 input (b): guard deferrals retry next tick; unconfirmable coverage backs off to the cadence bound. */
-    private void defer(Entry entry, UUID uuid, String reason, int delay) {
+    private void defer(Entry entry, CraftKey key, String reason, int delay) {
         if (!reason.equals(entry.deferredReason)) entry.deferredReason = reason;
-        coverageRetries.computeIfAbsent(tick + delay, key -> new LinkedHashSet<>()).add(uuid);
+        coverageRetries.computeIfAbsent(tick + delay, k -> new LinkedHashSet<>()).add(key);
     }
 
     private enum Coverage { FULL, PARTIAL, UNDETERMINED }
@@ -344,19 +401,19 @@ public final class VerifiedMembership {
     }
 
     public State stateOf(CraftKey key) {
-        var entry = entries.get(key.id());
+        var entry = entries.get(key);
         return entry == null ? State.ABSENT : entry.state;
     }
 
     /** True when pos is a marker currently indexed by a PRIVATE craft (visual authority). */
     public boolean indexed(CraftKey key, BlockPos pos) {
-        var entry = entries.get(key.id());
+        var entry = entries.get(key);
         return entry != null && entry.state == State.PRIVATE && entry.positions.contains(pos);
     }
 
     /** Read-only marker-index snapshot; constant-time, never scans blocks. */
     public Set<BlockPos> positions(CraftKey key) {
-        var entry = entries.get(key.id());
+        var entry = entries.get(key);
         return entry == null ? Set.of() : Set.copyOf(entry.positions);
     }
 
@@ -364,10 +421,31 @@ public final class VerifiedMembership {
         return entries.size();
     }
 
+    /** AC2 diagnostics: crafts retained in the failed-refresh retry batch (read-only). */
+    public int refreshRetriedCrafts() {
+        return refreshRetry.size();
+    }
+
+    /** AC2 diagnostics: consecutive failed drain attempts since the last success (read-only). */
+    public int refreshAttempts() {
+        return refreshAttempts;
+    }
+
+    /** AC5 diagnostics: revalidations completed since the last clear (read-only). */
+    public int revalidationsCompleted() {
+        return revalidationsCompleted;
+    }
+
+    /** AC5 diagnostics: last enqueue-to-completion revalidation latency in ticks; -1 when never measured (read-only). */
+    public int lastRevalidateLatency() {
+        return lastRevalidateLatency;
+    }
+
     public Map<String, Object> stateDump() {
         var out = new LinkedHashMap<String, Object>();
         for (var e : entries.entrySet()) {
-            out.put(shortId(e.getKey()), Map.of("state", e.getValue().state.name(),
+            out.put(e.getKey().toString(), Map.of("state", e.getValue().state.name(),
+                "dimension", e.getKey().dimension().location().toString(),
                 "positions", e.getValue().positions.size(), "settledAt", e.getValue().settledAt));
         }
         return out;
@@ -379,10 +457,12 @@ public final class VerifiedMembership {
         revalidateQueue.clear();
         coverageRetries.clear();
         refreshQueued.clear();
+        refreshRetry.clear();
+        refreshAttempts = 0;
+        refreshRetryAt = -1;
+        revalidationsCompleted = 0;
+        lastRevalidateLatency = -1;
         begun = false;
     }
 
-    static String shortId(UUID uuid) {
-        return uuid == null ? "-" : uuid.toString().substring(0, 8);
-    }
 }

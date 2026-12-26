@@ -1,10 +1,14 @@
 package dev.tassis.createfieldwork.acceptance;
 
 import com.simibubi.create.AllBlocks;
+import com.simibubi.create.Create;
+import dev.ryanhcode.sable.sublevel.ServerSubLevel;
 import com.simibubi.create.content.redstone.link.LinkBehaviour;
 import com.simibubi.create.content.redstone.link.RedstoneLinkBlock;
 import com.simibubi.create.content.redstone.link.RedstoneLinkBlockEntity;
+import com.simibubi.create.content.redstone.link.RedstoneLinkNetworkHandler.Frequency;
 import com.simibubi.create.content.trains.schedule.condition.RedstoneLinkCondition;
+import net.createmod.catnip.data.Couple;
 import dev.ryanhcode.sable.api.SubLevelAssemblyHelper;
 import dev.ryanhcode.sable.api.sublevel.SubLevelContainer;
 import dev.ryanhcode.sable.companion.math.BoundingBox3i;
@@ -32,13 +36,57 @@ final class PackedAcceptance {
     private final BiConsumer<String, Boolean> check;
     PackedAcceptance(ServerLevel level, BiConsumer<String, Boolean> check) { this.level = level; this.check = check; }
 
-    void run() {
-        exercise(false, new BlockPos(0, 120, 0));
-        exercise(true, new BlockPos(64, 120, 0));
+    private ServerSubLevel loaded;
+    private final CompoundTag context = new CompoundTag();
+
+    boolean tick(int tick) {
+        boolean isolated = tick >= 26 && tick < 32;
+        boolean positive = tick >= 32;
+        int age = (tick - 20) % 6;
+        var state = FieldworkStateAccess.get(level.getServer());
+        var queried = Couple.create(Frequency.of(new ItemStack(Items.DIAMOND)), Frequency.of(new ItemStack(Items.EMERALD)));
+        if (age == 0) {
+            var origin = new BlockPos(64 * ((tick - 20) / 6), 120, 0);
+            level.setChunkForced(origin.getX() >> 4, 0, true);
+            if (positive) {
+                var other = origin.south(5);
+                level.setBlock(other.below(), Blocks.REDSTONE_BLOCK.defaultBlockState(), 3);
+                level.setBlock(other, AllBlocks.REDSTONE_LINK.getDefaultState().setValue(RedstoneLinkBlock.FACING, Direction.UP), 3);
+                var world = (RedstoneLinkBlockEntity) level.getBlockEntity(other);
+                world.tick();
+                world.getBehaviour(LinkBehaviour.TYPE).setFrequency(true, new ItemStack(Items.DIAMOND));
+                world.getBehaviour(LinkBehaviour.TYPE).setFrequency(false, new ItemStack(Items.EMERALD));
+                world.transmit(15);
+            }
+            load(isolated, origin);
+            var scope = state.membership().answer(IsolationRuntime.key(loaded));
+            check.accept("packed restoration awaiting verification", scope == Scope.PENDING);
+            check.accept("unconfirmed packed source before native registration",
+                state.publications().unconfirmedPublicSource(level, queried));
+            check.accept("HIGH during load, confirmed positive=" + positive,
+                condition(false).tickCompletion(level, null, context) == positive);
+            check.accept("LOW waits during load", !condition(true).tickCompletion(level, null, new CompoundTag()));
+        }
+        if (age == 4) {
+            var key = IsolationRuntime.key(loaded);
+            check.accept("natural scope isolated=" + isolated,
+                state.membership().answer(key).equals(isolated ? Scope.privateCraft(key) : Scope.WORLD));
+            var bucket = Create.REDSTONE_LINK_NETWORK_HANDLER.networksIn(level).get(queried);
+            check.accept("restored endpoint registered naturally", bucket != null && bucket.stream()
+                .anyMatch(e -> e.getLocation().equals(loaded.getPlot().getCenterBlock()) && e.getTransmittedStrength() == 15));
+            check.accept("no pending public source", !state.publications().unconfirmedPublicSource(level, queried));
+            check.accept("registered HIGH isolated=" + isolated,
+                condition(false).tickCompletion(level, null, new CompoundTag()) == !isolated);
+            check.accept("registered LOW isolated=" + isolated,
+                condition(true).tickCompletion(level, null, new CompoundTag()) == isolated);
+            if (!positive) check.accept("pending context re-evaluated",
+                condition(false).tickCompletion(level, null, context) == !isolated);
+            SubLevelContainer.getContainer(level).removeSubLevel(loaded, SubLevelRemovalReason.REMOVED);
+        }
+        return tick == 37;
     }
 
-    private void exercise(boolean isolated, BlockPos origin) {
-        var state = FieldworkStateAccess.get(level.getServer());
+    private void load(boolean isolated, BlockPos origin) {
         var container = SubLevelContainer.getContainer(level);
         level.setBlock(origin.below(), Blocks.REDSTONE_BLOCK.defaultBlockState(), 3);
         level.setBlock(origin, AllBlocks.REDSTONE_LINK.getDefaultState().setValue(RedstoneLinkBlock.FACING, Direction.UP), 3);
@@ -61,29 +109,8 @@ final class PackedAcceptance {
         }
         check.accept("packed fixture actually flags saved block entities isolated=" + isolated, flags > 0);
         container.removeSubLevel(craft, SubLevelRemovalReason.REMOVED);
-        var loaded = SubLevelSerializer.fullyLoad(level, data);
+        loaded = SubLevelSerializer.fullyLoad(level, data);
         check.accept("real serializer restores packed fixture isolated=" + isolated, loaded != null);
-        MembershipSettle.settle(state, IsolationRuntime.key(loaded));
-        // Re-acquire the lazy packed BE and bring the source online. Since R1 the
-        // D02 publication-pending flag is dormant, so there is no registration gap
-        // to wait through: once this transmit lands the packed source is live, and
-        // the LOW/HIGH conditions are decided by its actual scope and power.
-        source = (RedstoneLinkBlockEntity) level.getBlockEntity(stored); source.tick(); source.transmit(15);
-        var scope = state.membership().answer(IsolationRuntime.key(loaded));
-        check.accept("packed marker identity, not BE count, determines scope isolated=" + isolated,
-            scope.equals(isolated ? Scope.privateCraft(IsolationRuntime.key(loaded)) : Scope.WORLD));
-        if (isolated) {
-            check.accept("unregistered PRIVATE source is not an unknown WORLD source", !state.publications().pendingWorld());
-            check.accept("WORLD train LOW treats packed PRIVATE-only as invisible", condition(true).tickCompletion(level, null, new CompoundTag()));
-        } else {
-            check.accept("WORLD train LOW is not satisfied by a present packed WORLD source", !condition(true).tickCompletion(level, null, new CompoundTag()));
-        }
-        check.accept("packed publication resolves without lingering unknown WORLD flag", !state.publications().pendingWorld());
-        MembershipSettle.settle(state, IsolationRuntime.key(loaded));
-        check.accept("WORLD train HIGH obeys actual registered packed source scope isolated=" + isolated,
-            condition(false).tickCompletion(level, null, new CompoundTag()) == !isolated);
-        container.removeSubLevel(loaded, SubLevelRemovalReason.REMOVED);
-        container.processSubLevelRemovals();
     }
 
     private RedstoneLinkCondition condition(boolean low) {

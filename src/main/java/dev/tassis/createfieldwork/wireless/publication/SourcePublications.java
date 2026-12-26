@@ -4,13 +4,17 @@ import com.simibubi.create.AllBlocks;
 import com.simibubi.create.content.redstone.link.RedstoneLinkBlock;
 import com.simibubi.create.content.redstone.link.RedstoneLinkBlockEntity;
 import com.simibubi.create.content.redstone.link.LinkBehaviour;
+import com.simibubi.create.content.redstone.link.RedstoneLinkNetworkHandler.Frequency;
 import com.simibubi.create.Create;
 import dev.tassis.createfieldwork.isolator.state.CraftKey;
 import dev.tassis.createfieldwork.isolator.state.MarkerPosition;
+import dev.tassis.createfieldwork.wireless.scope.Scope;
+import dev.tassis.createfieldwork.wireless.scope.ScopeResolver;
 import dev.ryanhcode.sable.Sable;
 import dev.ryanhcode.sable.api.sublevel.SubLevelContainer;
 import dev.tassis.createfieldwork.platform.FieldworkServerState;
 import dev.tassis.createfieldwork.wireless.refresh.WirelessRefresh;
+import net.createmod.catnip.data.Couple;
 import net.minecraft.core.BlockPos;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.world.level.block.state.BlockState;
@@ -21,11 +25,25 @@ import java.util.HashMap;
 import java.util.Map;
 import java.util.Set;
 
-/** Cold-path index for loaded transmitter blocks whose network registration has not happened yet. */
+/**
+ * Cold-path index for loaded transmitter blocks whose network registration has not
+ * happened yet. Since the R4 re-anchor (AC3) this index is live for train
+ * conditions: a pending transmitter is an unconfirmed public source that defers a
+ * {@link dev.tassis.createfieldwork.wireless.train.TrainConditionQuery} instead of
+ * letting an empty network bucket masquerade as confirmed absence. The retired R1
+ * {@code publicUnknown} flag is gone; publication events still re-key the D02
+ * visibility epoch so the train-condition session cache re-evaluates naturally.
+ */
 public final class SourcePublications {
+    /**
+     * One pending publication. {@code frequency} is the transmitter's network key
+     * when its block entity is materialized enough to answer, and {@code null}
+     * while the key is still unknown (lazy packed BE not yet read).
+     */
+    private record Publication(Couple<Frequency> frequency) {}
+
     private final FieldworkServerState state;
-    private final Map<MarkerPosition, Boolean> pending = new HashMap<>(); // true while the block write is in progress
-    private boolean publicUnknown;
+    private final Map<MarkerPosition, Publication> pending = new HashMap<>();
 
     public SourcePublications(FieldworkServerState state) {
         this.state = state;
@@ -35,19 +53,16 @@ public final class SourcePublications {
         return block.is(AllBlocks.REDSTONE_LINK.get()) && !block.getValue(RedstoneLinkBlock.RECEIVER);
     }
 
-    public void expect(ServerLevel level, BlockPos pos, boolean beforeWrite) {
-        state.checkThread();
-        pending.put(new MarkerPosition(level.dimension(), pos), beforeWrite);
-        state.invalidateVisibility();
+    /** The network key of a materialized transmitter BE, or null while it is unknown. */
+    public static Couple<Frequency> networkKey(RedstoneLinkBlockEntity entity) {
+        var behaviour = entity.getBehaviour(LinkBehaviour.TYPE);
+        return behaviour == null ? null : behaviour.getNetworkKey();
     }
 
-    public void written(ServerLevel level, BlockPos pos) {
+    public void expect(ServerLevel level, BlockPos pos, Couple<Frequency> frequency) {
         state.checkThread();
-        var key = new MarkerPosition(level.dimension(), pos);
-        if (pending.containsKey(key)) {
-            pending.put(key, false);
-            state.invalidateVisibility();
-        }
+        pending.put(new MarkerPosition(level.dimension(), pos), new Publication(frequency));
+        state.invalidateVisibility();
     }
 
     public void published(ServerLevel level, BlockPos pos) {
@@ -57,12 +72,32 @@ public final class SourcePublications {
         }
     }
 
-    /** Dormant since R1: the D02 classification trigger (the marker-write wrap)
-     * is retired, so nothing sets {@code publicUnknown} anymore. Retained as the
-     * D02 re-anchor point (design §7); TrainConditionQuery keeps reading it. */
-    public boolean pendingWorld() {
+    /**
+     * AC3: true when this level holds a loaded transmitter whose registration has
+     * not completed and that cannot be excluded from the queried network. A pending
+     * transmitter with a resolved foreign network key is irrelevant to the query; a
+     * position that provably belongs to a PRIVATE craft is not a public source. An
+     * unknown frequency (lazy packed BE) or an unresolved scope blocks, because
+     * relevance cannot be excluded — the safe direction. Stale entries whose block
+     * is no longer a transmitter self-heal here.
+     */
+    public boolean unconfirmedPublicSource(ServerLevel level, Couple<Frequency> queried) {
         state.checkThread();
-        return publicUnknown;
+        for (var iterator = pending.entrySet().iterator(); iterator.hasNext();) {
+            var entry = iterator.next();
+            var position = entry.getKey();
+            if (!position.dimension().equals(level.dimension())) continue;
+            var frequency = entry.getValue().frequency();
+            if (frequency != null && !frequency.equals(queried)) continue;
+            if (!transmitter(level.getBlockState(position.pos()))) {
+                iterator.remove();
+                state.invalidateVisibility();
+                continue;
+            }
+            if (ScopeResolver.at(level, position.pos()) instanceof Scope.Private) continue;
+            return true;
+        }
+        return false;
     }
 
     public boolean unresolvedIn(ServerLevel level, Set<CraftKey> crafts, Set<MarkerPosition> positions) {
@@ -128,7 +163,7 @@ public final class SourcePublications {
                         if (bucket != null && bucket.contains(behaviour)) {
                             published(level, pos);
                         } else {
-                            expect(level, pos, false);
+                            expect(level, pos, behaviour == null ? null : behaviour.getNetworkKey());
                         }
                     }
                 }
@@ -139,6 +174,5 @@ public final class SourcePublications {
     public void clear() {
         state.checkThread();
         pending.clear();
-        publicUnknown = false;
     }
 }
