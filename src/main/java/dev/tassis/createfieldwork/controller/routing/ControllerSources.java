@@ -44,7 +44,6 @@ public final class ControllerSources {
         private final Association association;
         private final Source source;
         private final Scope published;
-        private final boolean restricted;
         private final CraftKey lastPrivate;
         private final RefreshScope publishedNetwork;
         private final boolean dirty;
@@ -54,7 +53,6 @@ public final class ControllerSources {
             this.association = association;
             this.source = tagged == null ? null : tagged.fieldwork$source();
             this.published = tagged == null ? null : tagged.fieldwork$published();
-            this.restricted = tagged != null && tagged.fieldwork$restricted();
             this.lastPrivate = tagged == null ? null : tagged.fieldwork$lastPrivate();
             this.publishedNetwork = tagged == null ? null : tagged.fieldwork$publishedNetwork();
             this.dirty = dirty;
@@ -123,7 +121,6 @@ public final class ControllerSources {
             tagged.fieldwork$publishedNetwork(RefreshScope.frequency(level.dimension(), endpoint.getNetworkKey()));
         }
 
-        tagged.fieldwork$restricted(scope != Scope.WORLD);
         if (scope instanceof Scope.Private privateScope) {
             tagged.fieldwork$lastPrivate(privateScope.craft());
         } else if (scope == Scope.WORLD) {
@@ -166,7 +163,6 @@ public final class ControllerSources {
         if (endpoint instanceof ControllerEndpoint tagged) {
             tagged.fieldwork$source(snapshot.source);
             tagged.fieldwork$published(snapshot.published);
-            tagged.fieldwork$restricted(snapshot.restricted);
             tagged.fieldwork$lastPrivate(snapshot.lastPrivate);
             tagged.fieldwork$publishedNetwork(snapshot.publishedNetwork);
         }
@@ -311,7 +307,13 @@ public final class ControllerSources {
 
     public void reconcilePlayer(UUID player) {
         state.checkThread();
-        reconciliation.reconcilePlayer(player);
+        reconciliation.refreshCommitted(reconciliation.stagePlayer(player));
+    }
+
+    /** A failed withdrawal must still abort an uncommitted transfer or grant. */
+    void withdrawPlayer(UUID player) {
+        state.checkThread();
+        refreshReconciled(reconciliation.stagePlayer(player));
     }
 
     public void reconcileLectern(ResourceKey<Level> dimension, BlockPos position) {
@@ -423,7 +425,7 @@ public final class ControllerSources {
 
     /** Stable counter seam; the diagnostic implementation lives in its collaborator. */
     private void safetySweep() {
-        refreshReconciled(safetySweep.run());
+        reconciliation.refreshCommitted(safetySweep.run());
     }
 
     public void clear() {

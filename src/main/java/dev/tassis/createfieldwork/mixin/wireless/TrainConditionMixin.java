@@ -25,25 +25,40 @@ public abstract class TrainConditionMixin {
 
     @WrapMethod(method = "tickCompletion")
     private boolean fieldwork$condition(Level world, Train train, CompoundTag context, Operation<Boolean> upstream) {
+        if (world == null || context == null) return false;
         if (!(world instanceof ServerLevel level)) return upstream.call(world, train, context);
         var state = FieldworkStateAccess.get(level.getServer());
         int power = Create.REDSTONE_LINK_NETWORK_HANDLER.globalPowerVersion.get();
         boolean changed = !context.hasUUID("FieldworkSession") || !context.getUUID("FieldworkSession").equals(state.session())
             || context.getLong("FieldworkVisibility") != state.visibilityEpoch();
-        if (!changed && context.contains("LastChecked") && context.getInt("LastChecked") == power)
-            return upstream.call(world, train, context);
+        boolean cached = !changed && context.contains("LastChecked") && context.getInt("LastChecked") == power;
         var query = state.trainQuery();
-        var result = query.query(freq);
-        if (result == TrainConditionQuery.Power.PENDING) return false;
-        if (changed) context.remove("LastChecked");
+        TrainConditionQuery.Prepared expected = null;
+        if (!cached) {
+            // A source callback can change the condition's mutable Couple during the scan.
+            var frequency = Couple.create(freq.getFirst(), freq.getSecond());
+            var result = query.query(frequency);
+            if (result == TrainConditionQuery.Power.PENDING) return false;
+            expected = new TrainConditionQuery.Prepared(frequency, result);
+            if (changed) context.remove("LastChecked");
+        }
+        // A nested cache hit must not borrow the enclosing condition's result.
         var previous = query.prepared();
-        query.prepared(new TrainConditionQuery.Prepared(freq, result));
+        query.prepared(expected);
         try {
             boolean complete = upstream.call(world, train, context);
+            if (query.prepared() != expected || (expected != null && !expected.frequency().equals(freq))) {
+                // Reject the whole condition: returning zero power alone would satisfy LOW.
+                context.remove("LastChecked");
+                return false;
+            }
+            if (cached) return complete;
             context.putUUID("FieldworkSession", state.session());
             context.putLong("FieldworkVisibility", state.visibilityEpoch());
             return complete;
-        } finally { query.prepared(previous); }
+        } finally {
+            query.prepared(previous);
+        }
     }
 
     @WrapOperation(method = "tickCompletion", at = @At(value = "INVOKE", target =
@@ -52,8 +67,12 @@ public abstract class TrainConditionMixin {
                                          Operation<Boolean> upstream, Level world, Train train, CompoundTag context) {
         boolean raw = upstream.call(handler, frequency);
         if (!(world instanceof ServerLevel level)) return raw;
-        var prepared = FieldworkStateAccess.get(level.getServer()).trainQuery().prepared();
-        if (prepared == null || !prepared.frequency().equals(frequency)) throw new IllegalStateException("Unscoped train condition query");
+        var query = FieldworkStateAccess.get(level.getServer()).trainQuery();
+        var prepared = query.prepared();
+        if (prepared == null || !prepared.frequency().equals(frequency)) {
+            query.prepared(new TrainConditionQuery.Prepared(frequency, TrainConditionQuery.Power.PENDING));
+            return false;
+        }
         return prepared.power() == TrainConditionQuery.Power.PRESENT;
     }
 }

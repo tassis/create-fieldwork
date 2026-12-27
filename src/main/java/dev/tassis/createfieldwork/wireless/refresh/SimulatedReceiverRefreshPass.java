@@ -24,12 +24,12 @@ final class SimulatedReceiverRefreshPass {
             }
 
             var behaviour = simulated.getBehaviour(LinkBehaviour.TYPE);
+            var key = behaviour == null ? null : behaviour.getNetworkKey();
             boolean matches;
-            if (behaviour == null) {
+            if (key == null) {
                 matches = selection.unrestrictedUnknown()
                     || selection.acceptsUnknown(ScopeResolver.at(level, pos));
             } else {
-                var key = behaviour.getNetworkKey();
                 matches = selection.includes(key)
                     && (!selection.filtered(key)
                     || selection.accepts(key, ScopeResolver.at(level, pos)));

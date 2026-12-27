@@ -1,5 +1,6 @@
 package dev.tassis.createfieldwork.controller.routing;
 
+import com.mojang.logging.LogUtils;
 import com.simibubi.create.Create;
 import com.simibubi.create.content.redstone.link.IRedstoneLinkable;
 import com.simibubi.create.content.redstone.link.controller.LinkedControllerServerHandler;
@@ -13,6 +14,7 @@ import net.minecraft.world.level.Level;
 
 import java.util.ArrayList;
 import java.util.Collection;
+import java.util.List;
 import java.util.Objects;
 import java.util.UUID;
 
@@ -20,6 +22,7 @@ import java.util.UUID;
 final class ControllerReconciliation {
     private final FieldworkServerState state;
     private final ControllerSources sources;
+    private boolean retryReported;
 
     ControllerReconciliation(FieldworkServerState state, ControllerSources sources) {
         this.state = state;
@@ -99,16 +102,23 @@ final class ControllerReconciliation {
             }
         }
 
-        refreshReconciled(changed);
+        // Only the server tick consumes retained work. Detach it first so a
+        // reentrant failure during refresh remains queued for the next tick.
+        var scope = sources.reconcileRetry.union(changed);
+        sources.reconcileRetry = RefreshScope.none();
+        refreshCommitted(scope);
+        if (sources.reconcileRetry.isEmpty()) {
+            retryReported = false;
+        }
     }
 
-    void reconcilePlayer(UUID player) {
-        refreshReconciled(reconcileSelected(sources.byPlayer.get(player)));
+    RefreshScope stagePlayer(UUID player) {
+        return reconcileSelected(sources.byPlayer.get(player));
     }
 
     void reconcileLectern(ResourceKey<Level> dimension, BlockPos position) {
         var key = new ControllerSources.LecternKey(dimension, position);
-        refreshReconciled(reconcileSelected(sources.byLectern.get(key)));
+        refreshCommitted(reconcileSelected(sources.byLectern.get(key)));
     }
 
     boolean reconcileEndpoint(ServerLevel level, IRedstoneLinkable endpoint) {
@@ -133,12 +143,10 @@ final class ControllerReconciliation {
         var oldPublished = tagged.fieldwork$published();
         var oldNetwork = tagged.fieldwork$publishedNetwork();
         var oldPrivate = tagged.fieldwork$lastPrivate();
-        boolean oldRestricted = tagged.fieldwork$restricted();
 
         tagged.fieldwork$lastPrivate(
             next instanceof Scope.Private privateScope ? privateScope.craft() : null
         );
-        tagged.fieldwork$restricted(next != Scope.WORLD);
         tagged.fieldwork$published(next);
         tagged.fieldwork$publishedNetwork(network);
 
@@ -148,7 +156,6 @@ final class ControllerReconciliation {
             tagged.fieldwork$published(oldPublished);
             tagged.fieldwork$publishedNetwork(oldNetwork);
             tagged.fieldwork$lastPrivate(oldPrivate);
-            tagged.fieldwork$restricted(oldRestricted);
             throw error;
         }
 
@@ -178,13 +185,23 @@ final class ControllerReconciliation {
         sources.reconcileRetry = sources.reconcileRetry.union(scope);
     }
 
-    void refreshReconciled(RefreshScope changed) {
-        var scope = sources.reconcileRetry.union(changed);
+    /** Inventory/lectern changes have already committed. A receiver failure
+     * cannot undo them. Retry the physical refresh without replaying the input. */
+    void refreshCommitted(RefreshScope scope) {
+        try {
+            refreshReconciled(scope);
+        } catch (RuntimeException failure) {
+            if (!retryReported) {
+                retryReported = true;
+                LogUtils.getLogger().warn("Controller refresh pending; retrying on server tick", failure);
+            }
+        }
+    }
+
+    void refreshReconciled(RefreshScope scope) {
         if (scope.isEmpty()) {
             return;
         }
-
-        sources.reconcileRetry = RefreshScope.none();
 
         try {
             state.invalidateVisibility();
@@ -197,22 +214,15 @@ final class ControllerReconciliation {
 
     void clear() {
         sources.reconcileRetry = RefreshScope.none();
+        retryReported = false;
     }
 
     private RefreshScope reconcileSelected(Collection<IRedstoneLinkable> selected) {
-        RefreshScope changed = RefreshScope.none();
-        if (selected == null) {
-            return changed;
+        if (selected == null || selected.isEmpty()) {
+            return RefreshScope.none();
         }
 
-        for (var endpoint : new ArrayList<>(selected)) {
-            var association = sources.endpoints.get(endpoint);
-            if (association != null) {
-                changed = changed.union(sources.reconcileOne(association.level(), endpoint));
-            }
-        }
-
-        return changed;
+        return stage(new ControllerSources.Selection(List.copyOf(selected), RefreshScope.none()));
     }
 
     private static boolean containsIdentity(Collection<?> values, Object expected) {

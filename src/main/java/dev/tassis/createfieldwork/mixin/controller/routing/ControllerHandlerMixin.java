@@ -56,7 +56,8 @@ public abstract class ControllerHandlerMixin {
         }
         var state = FieldworkStateAccess.get(server.getServer());
         var link = (IRedstoneLinkable) entry;
-        BlockPos previousPosition = link.getLocation().immutable();
+        var location = link.getLocation();
+        BlockPos previousPosition = location == null ? null : location.immutable();
         var key = link.getNetworkKey();
         var previousKey = Couple.create(key.getFirst(), key.getSecond());
         var previousActual = state.controllers().scope(server, endpoint);
@@ -89,7 +90,7 @@ public abstract class ControllerHandlerMixin {
         boolean restricted = previousActual != Scope.WORLD || currentActual != Scope.WORLD
             || previousPublished != Scope.WORLD || currentPublished != Scope.WORLD;
         if (!restricted) return; // pure WORLD position-only notification remains upstream behavior
-        boolean positionChanged = !previousPosition.equals(link.getLocation());
+        boolean positionChanged = !Objects.equals(previousPosition, link.getLocation());
         boolean sourceChanged = !ControllerSources.sameProvenance(previousSource, currentSource)
             || previouslyAlive != alive || !previousKey.equals(currentKey)
             || !Objects.equals(previousActual, currentActual) || !Objects.equals(previousPublished, currentPublished);

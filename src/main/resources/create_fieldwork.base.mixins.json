@@ -7,7 +7,6 @@
     "schematic.StructureTemplateAccessor"
   ],
   "client": [
-    "schematic.client.SchematicHandlerAccessor",
     "schematic.client.SchematicTransformationAccessor",
     "schematic.client.SchematicHandlerMixin",
     "schematic.client.SchematicRendererMixin",

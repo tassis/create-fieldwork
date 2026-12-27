@@ -6,6 +6,7 @@ public final class AcceptanceFaults {
     public static boolean visualReached;
     public static boolean throwLecternAssignment;
     public static boolean throwNativeAdd;
+    public static boolean throwAfterNativeAdd;
     public static boolean throwNativeRemove;
     public static boolean throwNativeUnload;
     private AcceptanceFaults() {}

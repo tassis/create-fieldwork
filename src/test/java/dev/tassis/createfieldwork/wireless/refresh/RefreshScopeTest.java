@@ -10,6 +10,15 @@ import java.util.Set;
 import static org.junit.jupiter.api.Assertions.*;
 
 class RefreshScopeTest {
+    @Test void unknownFrequencyWidensOnlyItsDimensionAndNeverMatchesAnExactKey() {
+        var scope = RefreshScope.frequency(Level.OVERWORLD, null);
+        assertEquals(RefreshScope.level(Level.OVERWORLD), scope);
+        var selection = scope.levels().get(Level.OVERWORLD);
+        assertTrue(selection.includes(null));
+        assertFalse(selection.filtered(null));
+        assertFalse(scope.isFrequency(Level.OVERWORLD, null));
+    }
+
     @Test void emptyScopeDoesNotWidenARequest() {
         var scope = RefreshScope.level(Level.OVERWORLD);
         assertTrue(RefreshScope.none().isEmpty());

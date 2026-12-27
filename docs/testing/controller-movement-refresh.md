@@ -48,8 +48,9 @@ server-state closure. Counts belong to separate phases, not a summed score.
 Movement and same-dimension teleport/ack now perform zero Fieldwork controller
 reconciliation. Ordinary handheld input remains WORLD; the next native packet
 uses the server player's current position. Endpoint/device/lectern/lifecycle
-events drain targeted dirty/retry work, while one complete diagnostic safety
-sweep runs every 200 server-post ticks. The index/work phases prove no ordinary
+events reconcile their selected endpoints. Server post-tick drains dirty
+endpoints and retained refresh work, with a complete diagnostic safety sweep
+every 200 ticks. The index/work phases prove no ordinary
 per-Create-tick Fieldwork full scan, 199 sweep-free posts, exactly one sweep on
 post 200, native-only adoption, index-only purge, targeted heartbeat, and exact
 native TTL removal.

@@ -1,7 +1,6 @@
 package dev.tassis.createfieldwork.schematic.client;
 
 import com.simibubi.create.content.schematics.client.SchematicHandler;
-import dev.tassis.createfieldwork.mixin.schematic.client.SchematicHandlerAccessor;
 import dev.tassis.createfieldwork.mixin.schematic.client.SchematicTransformationAccessor;
 import dev.tassis.createfieldwork.schematic.BlueprintSyncEchoes;
 import dev.tassis.createfieldwork.schematic.comparison.BuildStatePolicy;
@@ -68,7 +67,7 @@ public final class SchematicClientState {
     private Rotation rotation;
     private Mirror mirror;
     private WorldTargetSupport.Snapshot occupancy;
-    private int handSlot = -1, nextSlot, ticks;
+    private int nextSlot, ticks;
     private boolean paused, ghostMaskSaturated;
     private String status = "inactive";
     private HoveredBlock hoveredBlock;
@@ -116,7 +115,7 @@ public final class SchematicClientState {
         for (var pos : outlines) Outliner.getInstance().remove(new OutlineKey(pos));
         outlines.clear(); slots.clear(); dirty.clear(); Arrays.fill(cache, null);
         ghostMask.clear(); ghostMaskSaturated = false;
-        cycle.reset(); nextSlot = 0; anchor = null; stack = ItemStack.EMPTY; handSlot = -1;
+        cycle.reset(); nextSlot = 0; anchor = null; stack = ItemStack.EMPTY;
     }
     private void update(SchematicHandler handler) {
         ticks++;
@@ -135,10 +134,15 @@ public final class SchematicClientState {
         paused = false;
         var settings = tx.toSettings(); var nextAnchor = tx.getAnchor().immutable();
         var nextStack = BlueprintSyncEchoes.normalized(handler.getActiveSchematicItem());
-        int nextHand = ((SchematicHandlerAccessor) handler).fieldwork$slot();
         if (world != mc.level || player != mc.player || anchor == null || !anchor.equals(nextAnchor) ||
-            rotation != settings.getRotation() || mirror != settings.getMirror() || handSlot != nextHand || !ItemStack.matches(stack, nextStack)) {
-            resetCache(); world = mc.level; player = mc.player; anchor = nextAnchor; rotation = settings.getRotation(); mirror = settings.getMirror(); handSlot = nextHand; stack = nextStack;
+            rotation != settings.getRotation() || mirror != settings.getMirror() || !ItemStack.matches(stack, nextStack)) {
+            resetCache();
+            world = mc.level;
+            player = mc.player;
+            anchor = nextAnchor;
+            rotation = settings.getRotation();
+            mirror = settings.getMirror();
+            stack = nextStack;
         }
         occupancy = WorldTargetSupport.capture(world);
         if (!occupancy.ready()) { resetCache(); status = "world_unavailable"; return; }
@@ -185,7 +189,7 @@ public final class SchematicClientState {
         }
     }
     private void updateGhostMask() {
-        if (handSlot != 40 || !supportsGhostHiding()) { ghostMask.clear(); return; }
+        if (!supportsGhostHiding()) { ghostMask.clear(); return; }
         Set<Long> confirmed = new HashSet<>();
         for (var candidate : cache) if (candidate != null && candidate.result == BuildStatePolicy.Result.MATCH &&
             ticks - candidate.checked <= ComparisonBudget.MAX_RESULT_AGE && inRange(candidate.pos) && comparable(candidate)) confirmed.add(candidate.sourcePosition);

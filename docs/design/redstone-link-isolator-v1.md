@@ -89,6 +89,10 @@ positive. Registration, unload and stale-position removal update visibility.
 
 A server-owned source-visibility epoch and session stamp invalidate cache on scope-only changes and pending begin/expansion/release. PENDING does not commit a new checked version; a new server session invalidates old stamps. Unregistered-source load windows and last-member removal require independent tests. No Train/Carriage membership index is part of V1.
 
+Each condition call isolates its prepared result from nested checks, including
+cache hits. A missing or mismatched result during a global power read defers
+both HIGH and LOW and clears `LastChecked` for a fresh evaluation.
+
 ## 3. Scope invariants
 
 “Same craft” means one instance identified by dimension + SubLevel UUID within one logical server, not a name, object reference or reusable plot coordinate.
@@ -179,6 +183,13 @@ observer remove / orphan backstop ───────────────�
 
 Use the network's server Level and `Sable.HELPER.getContaining(level,storedPos)`. Valid craft resolve through the registry; genuinely ordinary-world endpoints resolve WORLD. A null owner during an unpublished plot/load window is not proof of ordinary-world membership; initialization/publication gates must cover it.
 
+If the container itself is unavailable, neither a plot coordinate nor a
+seemingly ordinary coordinate can be classified. Both return PENDING. The
+same applies to a missing endpoint position or an external source that
+lost its frequency while still registered in a bucket. An unlocated live
+positive source defers a train condition unless another source confirms
+public power. A missing schedule level or context defers both HIGH and LOW.
+
 ### Provenance and distance are separate
 
 Both upstream controller paths use the **player's world BlockPos**. Preserve `getLocation()` and its range quantization:
@@ -213,13 +224,21 @@ every Create tick. Preserve upstream release and 30-tick timeout and do not impo
 managed item/program rules on ordinary WORLD timeout behavior. Create's native TTL
 loop is unchanged.
 
+Controller events refresh only their own changed networks. The server post-tick
+drain consumes retained refresh work. A receiver exception after a committed
+player or lectern change leaves that physical refresh queued; no other player's
+inventory notification performs the retry. A failed pre-transfer or pre-grant
+withdrawal still interrupts the operation. Registration rollback applies only
+to manual entries carrying controller provenance. Create and third-party
+endpoints retain their own registration failure semantics.
+
 ## 7. Narrow integration boundaries
 
 Keep full descriptors, strict match counts and `required=true/defaultRequire=1`. Reaudit on dependency upgrades. The [mixin audit](../testing/main-mixin-audit.md) records actual production injection details.
 
 | Target | Design |
 |---|---|
-| Create `updateNetworkOf(LevelAccessor,IRedstoneLinkable)V`, both `withinRange(...)Z` calls | WrapOperation each original call once, then AND scope policy; preserve Sable redirect |
+| Create `updateNetworkOf(LevelAccessor,IRedstoneLinkable)V`, both `withinRange(...)Z` calls | Reject unlocated server pairs before projection. For located pairs call the original operation once, then AND scope policy; preserve Sable redirect |
 | Simulated `updateSignal()V`, first `getTransmittedStrength()I` call | Denied source becomes 0; preserve direction/modulation/range |
 | Train `tickCompletion(...)Z` and its single global-power call | Coordinate visibility, cache and PENDING only for that consumer |
 | Controller `handleItem` → `receivePressed` | Keep upstream call; capture validated server source context |
@@ -275,7 +294,10 @@ Immutable `RefreshScope` selections use dimension → frequency set or
 all-in-that-dimension fallback. Collect old keys **before touch**, add
 destination/final keys and retain the union through repair, including related
 controller old dimensions. Unknown load/publication frequencies expand only
-involved dimensions.
+involved dimensions. During withdrawal an endpoint with no position keeps
+its registered bucket in the selection. If a selected external listener can
+no longer supply a key, withdraw its signal directly. Asking Create to update
+that listener as an anchor would create a network under a null key.
 
 Ordinary callbacks cannot bypass the pair policy; nested requests merge into subsequent synchronous passes (8-pass bound). Controller device/lectern/lifecycle events target indexed endpoints; ordinary movement and same-dimension teleport/ack schedule no Fieldwork controller work. Pure WORLD position notifications retain Create's existing semantics.
 
@@ -338,6 +360,13 @@ part of player acceptance.
 
 - Assistance activates only for the selected offhand schematic when no valid
   main-hand schematic takes precedence. Main-hand Create behavior remains native.
+  Call Create's hand selection once. A file-bearing schematic selected by
+  Create without `SCHEMATIC_BOUNDS` cannot initialize its tools. Treat that
+  stack as unavailable until its bounds arrive. Preserve valid selections
+  and results owned by another handler. Supply slot 40 only when no usable
+  selection remains and the main hand has no valid schematic. Track the
+  selected slot and deployment separately so switching between same-name
+  schematics cannot send stale changes to the new slot.
 - Comparison reuses Create's loaded template and native transform. It does not
   parse a second schematic, place a virtual structure or force-load chunks.
 - Wrong block type and a bounded set of construction-state differences are hints.

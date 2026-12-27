@@ -20,6 +20,7 @@ import dev.tassis.createfieldwork.platform.registry.FieldworkContent;
 import dev.tassis.createfieldwork.platform.FieldworkStateAccess;
 import dev.tassis.createfieldwork.isolator.ordinary.IsolatorBlockEntity;
 import dev.tassis.createfieldwork.wireless.scope.Scope;
+import dev.tassis.createfieldwork.wireless.refresh.RefreshScope;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.Direction;
 import net.minecraft.resources.ResourceLocation;
@@ -33,6 +34,7 @@ import net.minecraft.world.level.block.Blocks;
 import net.minecraft.world.level.block.DirectionalBlock;
 
 import java.util.ArrayList;
+import java.util.Set;
 import java.util.UUID;
 import java.util.function.BiConsumer;
 import java.util.function.IntConsumer;
@@ -111,12 +113,39 @@ final class NetworkAcceptance {
         MembershipSettle.settle(state, IsolationRuntime.key(craft));
         signal("two-to-one stays private", outside, 7);
         check.accept("membership contains only the remaining actual marker", state.membership().positions(IsolationRuntime.key(craft)).size() == 1);
+        missingContainer(IsolationRuntime.key(craft), stored);
         train(worldSource, insideSource, stored.offset(2, 0, 0), IsolationRuntime.key(craft));
         trainEdgeCases(worldSource);
         callbacksAndFailure(craft, worldSource, insideSource, stored.offset(2, 0, 0));
         refreshRange(worldSource, insideSource, outside, stored.offset(2, 0, 0), IsolationRuntime.key(craft));
         lateRegistration(worldSource);
         afterVisualFault(craft, outside, stored.offset(2, 0, 0));
+    }
+
+    private void missingContainer(CraftKey key, BlockPos stored) {
+        var publications = FieldworkStateAccess.get(level.getServer()).publications();
+        var pos = new BlockPos(242, 120, 0);
+        try {
+            var field = ServerLevel.class.getDeclaredField("sable$plotContainer");
+            field.setAccessible(true);
+            var original = field.get(level);
+            publications.expect(level, pos, null);
+            try {
+                field.set(level, null);
+                check.accept("missing container defers world and plot locations",
+                    ScopeResolver.at(level, pos) == Scope.PENDING && ScopeResolver.at(level, stored) == Scope.PENDING);
+                check.accept("missing container defers a verified craft", ScopeResolver.craft(level, key) == Scope.PENDING);
+                check.accept("missing container cannot exclude a pending transmitter",
+                    publications.unresolvedIn(level, Set.of(key), Set.of()));
+            } finally {
+                field.set(level, original);
+                publications.published(level, pos);
+            }
+            check.accept("restoring container recovers world and private ownership",
+                ScopeResolver.at(level, pos) == Scope.WORLD && ScopeResolver.at(level, stored) instanceof Scope.Private);
+        } catch (ReflectiveOperationException error) {
+            throw new AssertionError(error);
+        }
     }
 
     private RedstoneLinkBlockEntity link(BlockPos pos, boolean receiver) {
@@ -185,6 +214,16 @@ final class NetworkAcceptance {
         var child = new Listener(new BlockPos(8, 120, 0), frequency);
         var callback = new Listener(new BlockPos(8, 120, 1), frequency);
         Create.REDSTONE_LINK_NETWORK_HANDLER.addToNetwork(level, child);
+        child.throwOnce = true;
+        try {
+            Create.REDSTONE_LINK_NETWORK_HANDLER.addToNetwork(level, callback);
+            throw new AssertionError("expected a callback failure after native insertion");
+        } catch (IllegalStateException expected) {
+            if (!"acceptance receiver failure".equals(expected.getMessage())) throw expected;
+        }
+        check.accept("Fieldwork leaves third-party endpoint registration to its owner",
+            Create.REDSTONE_LINK_NETWORK_HANDLER.networksIn(level).get(frequency).contains(callback));
+        Create.REDSTONE_LINK_NETWORK_HANDLER.removeFromNetwork(level, callback);
         Create.REDSTONE_LINK_NETWORK_HANDLER.addToNetwork(level, callback);
         boolean[] observed = {false};
         int[] childValue = {-1};
@@ -237,9 +276,9 @@ final class NetworkAcceptance {
         Create.REDSTONE_LINK_NETWORK_HANDLER.removeFromNetwork(level, child);
     }
 
-    private static final class Listener implements IRedstoneLinkable {
+    static final class Listener implements IRedstoneLinkable {
         final BlockPos position;
-        final Couple<Frequency> frequency;
+        Couple<Frequency> frequency;
         int signal;
         boolean throwOnce;
         IntConsumer callback = value -> {};
@@ -339,13 +378,50 @@ final class NetworkAcceptance {
         var source = new CountingSource(new BlockPos(240, 120, 0), key);
         Create.REDSTONE_LINK_NETWORK_HANDLER.addToNetwork(level, source);
         var high = condition(false); var low = condition(true);
+        missingEndpointData(source, high, low);
         for (var condition : java.util.List.of(high, low)) {
             condition.setItem(0, new ItemStack(Items.REDSTONE)); condition.setItem(1, new ItemStack(Items.GLOWSTONE_DUST));
+            check.accept("missing schedule data defers " + (condition == high ? "HIGH" : "LOW"),
+                !condition.tickCompletion(level, null, null) && !condition.tickCompletion(null, null, new CompoundTag()));
+            // Simulate a missing query context inside the native global power read.
+            var interrupted = new CompoundTag();
+            source.onRead = () -> {
+                if (state.trainQuery().prepared() != null) {
+                    state.trainQuery().prepared(null);
+                    source.onRead = null;
+                }
+            };
+            check.accept("lost context defers " + (condition == high ? "HIGH" : "LOW"),
+                !condition.tickCompletion(level, null, interrupted) && source.onRead == null
+                    && !interrupted.contains("LastChecked") && state.trainQuery().prepared() == null);
+            check.accept("next tick rechecks " + (condition == high ? "HIGH" : "LOW"),
+                condition.tickCompletion(level, null, interrupted) == (condition == high) && interrupted.contains("LastChecked"));
+            var changed = new CompoundTag();
+            source.onRead = () -> {
+                source.onRead = null;
+                condition.setItem(0, new ItemStack(Items.GOLD_INGOT));
+            };
+            check.accept("frequency mutation defers " + (condition == high ? "HIGH" : "LOW"),
+                !condition.tickCompletion(level, null, changed) && source.onRead == null && !changed.contains("LastChecked"));
+            check.accept("changed frequency re-evaluated " + (condition == high ? "HIGH" : "LOW"),
+                condition.tickCompletion(level, null, changed) == (condition == low) && changed.contains("LastChecked"));
+            condition.setItem(0, new ItemStack(Items.REDSTONE));
         }
         var context = new CompoundTag();
         check.accept("known public positive remains decisive", high.tickCompletion(level, null, context));
         var lowContext = new CompoundTag();
         check.accept("sole public source prevents LOW before unregister", !low.tickCompletion(level, null, lowContext));
+        source.onRead = () -> {
+            var enclosing = state.trainQuery().prepared();
+            if (enclosing == null) return;
+            source.onRead = null;
+            int before = source.reads;
+            check.accept("nested LOW cache hit preserves the enclosing HIGH result without a source scan",
+                !low.tickCompletion(level, null, lowContext) && source.reads == before
+                    && state.trainQuery().prepared() == enclosing);
+        };
+        check.accept("outer HIGH completes and releases its context after a cached nested query",
+            high.tickCompletion(level, null, new CompoundTag()) && source.onRead == null && state.trainQuery().prepared() == null);
         int version = Create.REDSTONE_LINK_NETWORK_HANDLER.globalPowerVersion.get();
         Create.REDSTONE_LINK_NETWORK_HANDLER.removeFromNetwork(level, source);
         check.accept("upstream last-member removal leaves power version unchanged", Create.REDSTONE_LINK_NETWORK_HANDLER.globalPowerVersion.get() == version);
@@ -373,17 +449,72 @@ final class NetworkAcceptance {
         world.transmit(7);
     }
 
+    private void missingEndpointData(CountingSource source, RedstoneLinkCondition high, RedstoneLinkCondition low) {
+        var state = FieldworkStateAccess.get(level.getServer());
+        var network = Create.REDSTONE_LINK_NETWORK_HANDLER;
+        var pos = source.position;
+        var listener = new Listener(pos.east(), source.key);
+        network.addToNetwork(level, listener);
+        try {
+            state.refresh().refresh(RefreshScope.frequency(level.dimension(), source.key));
+            check.accept("external listener initially sees power", listener.signal == 5);
+            source.position = null;
+            check.accept("missing source position denies direct and pair reads",
+                !ScopeResolver.direct(level, source, listener.position) && !ScopeResolver.pair(level, source, listener));
+            for (var condition : java.util.List.of(high, low)) {
+                condition.setItem(0, new ItemStack(Items.REDSTONE));
+                condition.setItem(1, new ItemStack(Items.GLOWSTONE_DUST));
+                var context = new CompoundTag();
+                check.accept("missing source position defers " + (condition == high ? "HIGH" : "LOW"),
+                    !condition.tickCompletion(level, null, context) && !context.contains("LastChecked"));
+            }
+            var affected = state.refresh().affected(Set.of(level.dimension()), Set.of(), Set.of());
+            check.accept("unknown position includes its frequency in withdrawal", affected.isFrequency(level.dimension(), source.key));
+            state.refresh().refresh(affected);
+            check.accept("missing source position withdraws external listener", listener.signal == 0);
+            network.updateNetworkOf(level, source);
+            check.accept("unlocated anchor cannot broadcast", listener.signal == 0);
+            source.position = pos;
+            state.refresh().refresh(affected);
+            check.accept("position recovery restores external listener", listener.signal == 5);
+            source.missingKey = true;
+            state.refresh().refresh(affected);
+            check.accept("missing source frequency cannot power its old bucket", listener.signal == 0
+                && !high.tickCompletion(level, null, new CompoundTag()) && !low.tickCompletion(level, null, new CompoundTag()));
+            source.missingKey = false;
+            state.refresh().refresh(affected);
+            check.accept("source frequency recovery restores external listener", listener.signal == 5);
+            listener.frequency = null;
+            state.refresh().refresh(affected);
+            check.accept("unresolved listener frequency withdraws stale power", listener.signal == 0);
+            listener.frequency = source.key;
+            state.refresh().refresh(affected);
+            check.accept("frequency recovery restores external listener", listener.signal == 5);
+        } finally {
+            source.position = pos;
+            source.missingKey = false;
+            listener.frequency = source.key;
+            network.removeFromNetwork(level, listener);
+        }
+    }
+
     private static final class CountingSource implements IRedstoneLinkable {
-        final BlockPos position;
+        BlockPos position;
         final Couple<Frequency> key;
+        boolean missingKey;
         int reads;
+        Runnable onRead;
         CountingSource(BlockPos position, Couple<Frequency> key) { this.position = position; this.key = key; }
-        @Override public int getTransmittedStrength() { reads++; return 5; }
+        @Override public int getTransmittedStrength() {
+            reads++;
+            if (onRead != null) onRead.run();
+            return 5;
+        }
         @Override public void setReceivedStrength(int value) {}
         @Override public boolean isListening() { return false; }
         @Override public boolean isAlive() { return true; }
         @Override public BlockPos getLocation() { return position; }
-        @Override public Couple<Frequency> getNetworkKey() { return key; }
+        @Override public Couple<Frequency> getNetworkKey() { return missingKey ? null : key; }
     }
 
     private void afterVisualFault(ServerSubLevel craft, RedstoneLinkBlockEntity outside, BlockPos marker) {

@@ -17,6 +17,16 @@ public abstract class NetworkLifecycleFaultMixin {
         if (AcceptanceFaults.throwNativeAdd) throw new IllegalStateException("native add fault");
     }
 
+    @Inject(method = "addToNetwork", at = @At("RETURN"), require = 1, allow = 1)
+    private void acceptance$afterAdd(LevelAccessor level, IRedstoneLinkable endpoint, CallbackInfo ci) {
+        if (!AcceptanceFaults.throwAfterNativeAdd) return;
+        var bucket = ((RedstoneLinkNetworkHandler) (Object) this).networksIn(level).get(endpoint.getNetworkKey());
+        if (bucket == null || bucket.stream().noneMatch(candidate -> candidate == endpoint)) {
+            throw new AssertionError("post-add fault requires the new endpoint in the native bucket");
+        }
+        throw new IllegalStateException("after native add fault");
+    }
+
     @Inject(method = "removeFromNetwork", at = @At("HEAD"), require = 1, allow = 1)
     private void acceptance$remove(LevelAccessor level, IRedstoneLinkable endpoint, CallbackInfo ci) {
         if (AcceptanceFaults.throwNativeRemove) throw new IllegalStateException("native remove fault");

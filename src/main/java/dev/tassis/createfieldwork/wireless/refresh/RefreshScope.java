@@ -35,10 +35,11 @@ public record RefreshScope(Map<ResourceKey<Level>, Selection> levels) {
             }
             receiverFilters = Map.copyOf(filters);
         }
-        public boolean includes(Couple<Frequency> key) { return all || frequencies.contains(key); }
-        public boolean filtered(Couple<Frequency> key) { return receiverFilters.containsKey(key); }
+        public boolean includes(Couple<Frequency> key) { return all || key != null && frequencies.contains(key); }
+        public boolean filtered(Couple<Frequency> key) { return key != null && receiverFilters.containsKey(key); }
         /** Selection only, never authorization. Unrestricted work includes PENDING receivers for withdrawal. */
         public boolean accepts(Couple<Frequency> key, Scope receiver) {
+            if (key == null) return acceptsUnknown(receiver);
             if (!includes(key)) return false;
             var crafts = receiverFilters.get(key);
             return crafts == null || receiver instanceof Scope.Private privateScope && crafts.contains(privateScope.craft());
@@ -57,10 +58,12 @@ public record RefreshScope(Map<ResourceKey<Level>, Selection> levels) {
         return new RefreshScope(Map.of(dimension, new Selection(true, Set.of())));
     }
     public static RefreshScope frequency(ResourceKey<Level> dimension, Couple<Frequency> key) {
+        if (key == null) return level(dimension);
         return new RefreshScope(Map.of(dimension, new Selection(false, Set.of(key))));
     }
     public static RefreshScope privateReceivers(ResourceKey<Level> dimension, Couple<Frequency> key, CraftKey craft) {
         if (!dimension.equals(craft.dimension())) throw new IllegalArgumentException("Receiver craft belongs to another dimension");
+        if (key == null) return level(dimension);
         return new RefreshScope(Map.of(dimension, new Selection(false, Set.of(key), Map.of(key, Set.of(craft)))));
     }
     public boolean isEmpty() { return levels.isEmpty(); }

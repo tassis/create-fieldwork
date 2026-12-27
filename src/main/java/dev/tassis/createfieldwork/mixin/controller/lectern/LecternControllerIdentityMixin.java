@@ -31,29 +31,31 @@ public abstract class LecternControllerIdentityMixin {
     @Unique private boolean fieldwork$resetPending;
     @WrapMethod(method = "setController")
     private void fieldwork$set(ItemStack stack, Operation<Void> upstream) {
-        var oldData = controllerData; var oldDevice = fieldwork$device; boolean oldPending = fieldwork$resetPending;
-        try { upstream.call(stack); }
-        catch (RuntimeException | Error error) {
-            controllerData = oldData; fieldwork$device = oldDevice; fieldwork$resetPending = oldPending;
-            throw error;
+        // Create treats null as a no-op. EMPTY really assigns an empty controller.
+        if (stack == null) {
+            upstream.call(stack);
+            return;
         }
-        // Native null means no-op; EMPTY really assigns an empty controller.
-        if (stack != null) {
-            fieldwork$device = ControllerDevice.read(stack);
-            fieldwork$resetPending = ControllerReset.pending(stack);
-        }
-        var be = (LecternControllerBlockEntity) (Object) this;
-        if (be.getLevel() instanceof net.minecraft.server.level.ServerLevel level) {
+        var oldDevice = fieldwork$device;
+        boolean oldPending = fieldwork$resetPending;
+        if (oldDevice == null && !oldPending && ControllerDevice.read(stack) == null && !ControllerReset.pending(stack)) {
+            upstream.call(stack);
+        } else {
+            // A partial program write must not inherit another device's grant
+            // or strip the pending reset from the incoming controller.
+            var oldData = controllerData;
             try {
-                FieldworkStateAccess.get(level.getServer()).controllers()
-                    .reconcileLectern(level.dimension(), be.getBlockPos());
+                upstream.call(stack);
             } catch (RuntimeException | Error error) {
-                // Native assignment has committed and its caller may already have
-                // moved the item. Keep that coherent state; ControllerSources
-                // retains the failed refresh scope for the next server tick.
-                LogUtils.getLogger().error("Fieldwork lectern assignment committed with controller refresh pending", error);
+                controllerData = oldData;
+                fieldwork$device = oldDevice;
+                fieldwork$resetPending = oldPending;
+                throw error;
             }
         }
+        fieldwork$device = ControllerDevice.read(stack);
+        fieldwork$resetPending = ControllerReset.pending(stack);
+        fieldwork$reconcileLectern();
     }
     @Inject(method = "startUsing", at = @At("RETURN"), require = 1, allow = 1)
     private void fieldwork$started(Player player, CallbackInfo ci) { fieldwork$reconcileLectern(); }
@@ -61,8 +63,10 @@ public abstract class LecternControllerIdentityMixin {
     private void fieldwork$stopped(Player player, CallbackInfo ci) { fieldwork$reconcileLectern(); }
     @Inject(method = "createLinkedController", at = @At("RETURN"), require = 1, allow = 1)
     private void fieldwork$create(CallbackInfoReturnable<ItemStack> cir) {
-        if (fieldwork$device != null) ControllerDevice.write(cir.getReturnValue(), fieldwork$device);
-        if (fieldwork$resetPending) cir.getReturnValue().set(FieldworkDataComponents.RESET_PENDING.get(), true);
+        var result = cir.getReturnValue();
+        if (result == null || result.isEmpty()) return;
+        if (fieldwork$device != null) ControllerDevice.write(result, fieldwork$device);
+        if (fieldwork$resetPending) result.set(FieldworkDataComponents.RESET_PENDING.get(), true);
     }
     @Inject(method = "dropController", at = @At("TAIL"), require = 1, allow = 1)
     private void fieldwork$drop(BlockState state, CallbackInfo ci) {

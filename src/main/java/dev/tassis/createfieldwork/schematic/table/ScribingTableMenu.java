@@ -21,7 +21,10 @@ public final class ScribingTableMenu extends AbstractContainerMenu {
     private final BlockPos position;
 
     public ScribingTableMenu(int id, Inventory player, RegistryFriendlyByteBuf buffer) {
-        this(id, player, new SimpleContainer(3), new SimpleContainerData(4), null, buffer.readBlockPos());
+        // The two-argument menu factory supplies no buffer. Client coordinates
+        // are informational only; a server menu always holds the actual table.
+        this(id, player, new SimpleContainer(3), new SimpleContainerData(4), null,
+            buffer != null && buffer.isReadable(Long.BYTES) ? buffer.readBlockPos() : BlockPos.ZERO);
     }
 
     public ScribingTableMenu(int id, Inventory player, ScribingTableBlockEntity table) {

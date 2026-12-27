@@ -18,9 +18,7 @@
     "controller.session.PlayerActionMixin",
     "controller.session.PlayerDimensionMixin",
     "controller.lectern.LecternControllerIdentityMixin",
-    "controller.lectern.LecternRemovalMixin",
     "controller.lectern.ControllerInteractionMixin",
-    "controller.reset.ControllerResetCraftingMixin",
     "wireless.LinkPublicationMixin"
   ],
   "client": [],

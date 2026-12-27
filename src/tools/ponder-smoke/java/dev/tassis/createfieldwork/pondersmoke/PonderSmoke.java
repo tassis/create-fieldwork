@@ -2,25 +2,38 @@ package dev.tassis.createfieldwork.pondersmoke;
 
 import com.google.gson.JsonObject;
 import com.google.gson.JsonParser;
+import com.simibubi.create.AllDataComponents;
+import com.simibubi.create.AllItems;
+import com.simibubi.create.content.schematics.client.SchematicHandler;
 import dev.tassis.createfieldwork.platform.AeronauticsIntegration;
 import dev.tassis.createfieldwork.platform.CreateFieldwork;
+import dev.tassis.createfieldwork.schematic.client.SchematicClientState;
+import dev.tassis.createfieldwork.schematic.client.SchematicHandlerAccess;
+import dev.tassis.createfieldwork.schematic.mask.GhostMask;
 import net.createmod.ponder.foundation.PonderIndex;
 import net.createmod.ponder.foundation.PonderScene;
 import net.createmod.ponder.foundation.registration.PonderLocalization;
 import net.createmod.ponder.foundation.registration.PonderSceneRegistry;
 import net.minecraft.client.Minecraft;
 import net.minecraft.commands.arguments.blocks.BlockStateParser;
+import net.minecraft.core.BlockPos;
+import net.minecraft.core.Vec3i;
 import net.minecraft.core.registries.BuiltInRegistries;
 import net.minecraft.nbt.NbtAccounter;
 import net.minecraft.nbt.NbtIo;
 import net.minecraft.nbt.Tag;
 import net.minecraft.resources.ResourceLocation;
+import net.minecraft.world.InteractionHand;
+import net.minecraft.world.item.ItemStack;
+import net.minecraft.world.level.block.Blocks;
+import net.minecraft.world.level.levelgen.structure.templatesystem.StructureTemplate;
 import net.neoforged.api.distmarker.Dist;
 import net.neoforged.bus.api.SubscribeEvent;
 import net.neoforged.fml.ModList;
 import net.neoforged.fml.common.EventBusSubscriber;
 import net.neoforged.fml.common.Mod;
 import net.neoforged.neoforge.client.event.ClientTickEvent;
+import net.neoforged.neoforge.client.event.RenderFrameEvent;
 
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
@@ -43,6 +56,13 @@ public final class PonderSmoke {
     private static boolean languageConfigured;
 
     @SubscribeEvent
+    public static void frame(RenderFrameEvent.Post event) {
+        if (!finished && !verified && Boolean.getBoolean("fieldwork.ponder.radio") && AeronauticsIntegration.active()) {
+            RadioChecks.frame();
+        }
+    }
+
+    @SubscribeEvent
     public static void tick(ClientTickEvent.Post event) {
         var mc = Minecraft.getInstance();
         if (finished) return;
@@ -62,6 +82,10 @@ public final class PonderSmoke {
             }
             if (!PonderVisualSmoke.worldReady()) return;
             if (!verified) {
+                if (Boolean.getBoolean("fieldwork.ponder.radio")) {
+                    require(AeronauticsIntegration.active(), "Radio checks require the full integration");
+                    if (!RadioChecks.tick(mc, RESULT)) return;
+                }
                 verify();
                 verified = true;
             }
@@ -76,7 +100,103 @@ public final class PonderSmoke {
         }
     }
 
+    private static void verifySchematicHands() throws ReflectiveOperationException {
+        var player = Minecraft.getInstance().player;
+        var originalMain = player.getMainHandItem();
+        var originalOff = player.getOffhandItem();
+        var main = AllItems.SCHEMATIC.asStack();
+        main.set(AllDataComponents.SCHEMATIC_FILE, "fieldwork-hand-check.nbt");
+        main.set(AllDataComponents.SCHEMATIC_BOUNDS, new Vec3i(3, 2, 4));
+        main.set(AllDataComponents.SCHEMATIC_ANCHOR, BlockPos.ZERO);
+        main.set(AllDataComponents.SCHEMATIC_DEPLOYED, false);
+        var off = main.copy();
+        off.set(AllDataComponents.SCHEMATIC_ANCHOR, BlockPos.ZERO.above());
+        var handler = com.simibubi.create.CreateClient.SCHEMATIC_HANDLER;
+        var slots = (SchematicHandlerAccess) handler;
+        try {
+            var incomplete = off.copy();
+            incomplete.remove(AllDataComponents.SCHEMATIC_BOUNDS);
+            for (boolean deployed : new boolean[]{false, true}) {
+                incomplete.set(AllDataComponents.SCHEMATIC_DEPLOYED, deployed);
+                player.setItemInHand(InteractionHand.MAIN_HAND, ItemStack.EMPTY);
+                player.setItemInHand(InteractionHand.OFF_HAND, incomplete);
+                handler.tick();
+                require(!handler.isActive(), "Offhand schematic without bounds activated an incomplete transformation");
+                player.setItemInHand(InteractionHand.MAIN_HAND, incomplete);
+                player.setItemInHand(InteractionHand.OFF_HAND, ItemStack.EMPTY);
+                handler.tick();
+                require(!handler.isActive(), "Main-hand schematic without bounds activated an incomplete transformation");
+            }
+            player.setItemInHand(InteractionHand.OFF_HAND, off);
+            handler.tick();
+            require(handler.getActiveSchematicItem() == off && slots.fieldwork$slot() == 40,
+                "Incomplete main-hand schematic blocked valid offhand");
+            RESULT.addProperty("missingBounds", true);
+            player.setItemInHand(InteractionHand.MAIN_HAND, main);
+            player.setItemInHand(InteractionHand.OFF_HAND, off);
+            handler.tick();
+            require(handler.getActiveSchematicItem() == main && slots.fieldwork$slot() == player.getInventory().selected,
+                "Native main-hand schematic lost priority");
+            player.setItemInHand(InteractionHand.MAIN_HAND, ItemStack.EMPTY);
+            handler.tick();
+            require(handler.getActiveSchematicItem() == off && slots.fieldwork$slot() == 40,
+                "Missing offhand fallback");
+            var cooldown = SchematicHandler.class.getDeclaredField("syncCooldown");
+            cooldown.setAccessible(true);
+            handler.markDirty();
+            require(cooldown.getInt(handler) > 0, "Create did not schedule its schematic sync");
+            slots.fieldwork$clearSyncCooldown();
+            require(cooldown.getInt(handler) == 0, "Schematic sync still queued after clearing the cooldown");
+            verifyOffhandMask(handler, off);
+            player.setItemInHand(InteractionHand.MAIN_HAND, main);
+            handler.tick();
+            require(handler.getActiveSchematicItem() == main && slots.fieldwork$slot() == player.getInventory().selected,
+                "Same-name main-hand schematic did not take priority again");
+            player.setItemInHand(InteractionHand.MAIN_HAND, ItemStack.EMPTY);
+            player.setItemInHand(InteractionHand.OFF_HAND, ItemStack.EMPTY);
+            handler.tick();
+            require(!handler.isActive(), "Schematic stayed active with empty hands");
+            RESULT.addProperty("schematicHands", true);
+        } finally {
+            player.setItemInHand(InteractionHand.MAIN_HAND, originalMain);
+            player.setItemInHand(InteractionHand.OFF_HAND, originalOff);
+        }
+    }
+
+    private static void verifyOffhandMask(SchematicHandler handler, ItemStack off) {
+        var mc = Minecraft.getInstance();
+        var pos = mc.player.blockPosition().above(5);
+        var chunk = mc.level.getChunkAt(pos);
+        var prior = chunk.getBlockState(pos);
+        require(prior.isAir(), "Expected an empty block above the test player");
+        var size = new Vec3i(1, 1, 1);
+        var settings = off.copy();
+        settings.set(AllDataComponents.SCHEMATIC_ANCHOR, pos);
+        settings.set(AllDataComponents.SCHEMATIC_BOUNDS, size);
+        settings.set(AllDataComponents.SCHEMATIC_DEPLOYED, true);
+        try {
+            chunk.setBlockState(pos, Blocks.STONE.defaultBlockState(), false);
+            var template = new StructureTemplate();
+            template.fillFromWorld(mc.level, pos, size, false, null);
+            handler.loadSettings(settings);
+            SchematicClientState.capture(template);
+            for (int tick = 0; tick < GhostMask.ADDITION_INTERVAL; tick++) {
+                SchematicClientState.tick(handler);
+            }
+            require(SchematicClientState.hiddenGhosts(handler).size() == 1, "Matching offhand ghost remained visible");
+            chunk.setBlockState(pos, Blocks.DIRT.defaultBlockState(), false);
+            SchematicClientState.tick(handler);
+            require(SchematicClientState.hiddenGhosts(handler).isEmpty(), "Changed block still hidden on the next tick");
+            RESULT.addProperty("offhandMask", true);
+        } finally {
+            SchematicClientState.clear();
+            chunk.setBlockState(pos, prior, false);
+            handler.loadSettings(off);
+        }
+    }
+
     private static void verify() throws Exception {
+        verifySchematicHands();
         boolean integrated = AeronauticsIntegration.active();
         RESULT.addProperty("integrated", integrated);
         RESULT.addProperty("visual", Boolean.getBoolean("fieldwork.ponder.visual"));

@@ -10,7 +10,15 @@ public final class BlueprintSelection {
     public static final int OFFHAND_SLOT = 40;
     public record Selected(ItemStack stack, int slot) {}
     private BlueprintSelection() {}
-    public static boolean valid(ItemStack stack) { return stack != null && AllItems.SCHEMATIC.isIn(stack) && stack.has(AllDataComponents.SCHEMATIC_FILE); }
+    private static boolean hasFile(ItemStack stack) {
+        return stack != null && AllItems.SCHEMATIC.isIn(stack) && stack.has(AllDataComponents.SCHEMATIC_FILE);
+    }
+    public static boolean missingBounds(ItemStack stack) {
+        return hasFile(stack) && !stack.has(AllDataComponents.SCHEMATIC_BOUNDS);
+    }
+    public static boolean valid(ItemStack stack) {
+        return hasFile(stack) && stack.has(AllDataComponents.SCHEMATIC_BOUNDS);
+    }
     public static int slot(boolean mainValid, int selectedHotbarSlot, boolean offValid) {
         return mainValid ? selectedHotbarSlot : offValid ? OFFHAND_SLOT : -1;
     }

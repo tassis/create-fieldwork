@@ -32,10 +32,9 @@ public abstract class RedstoneLinkNetworkMixin {
         require = 1, expect = 1, allow = 1)
     private boolean fieldwork$sources(IRedstoneLinkable a, IRedstoneLinkable b, Operation<Boolean> upstream,
                                    LevelAccessor level, IRedstoneLinkable anchor) {
-        boolean range = upstream.call(a, b); // preserve the audited Sable redirect exactly once
-        if (!(level instanceof ServerLevel server)) return range;
-        var state = FieldworkStateAccess.get(server.getServer());
-        return range && ScopeResolver.pair(server, a, b);
+        if (!(level instanceof ServerLevel server)) return upstream.call(a, b);
+        // Sable projects both locations before scope filtering can run.
+        return ScopeResolver.located(a, b) && upstream.call(a, b) && ScopeResolver.pair(server, a, b);
     }
 
     @WrapOperation(method = "updateNetworkOf", at = @At(value = "INVOKE", target =
@@ -43,12 +42,12 @@ public abstract class RedstoneLinkNetworkMixin {
         require = 1, expect = 1, allow = 1)
     private boolean fieldwork$receivers(IRedstoneLinkable a, IRedstoneLinkable b, Operation<Boolean> upstream,
                                         LevelAccessor level, IRedstoneLinkable anchor) {
-        boolean range = upstream.call(a, b);
-        if (!(level instanceof ServerLevel server)) return range;
+        if (!(level instanceof ServerLevel server)) return upstream.call(a, b);
+        if (!ScopeResolver.located(a, b) || !upstream.call(a, b)) return false;
         var refresh = FieldworkStateAccess.get(server.getServer()).refresh();
         // A cold refresh evaluates every receiver separately. Broadcasting this
         // anchor's aggregate would give nearby receivers out-of-range sources.
-        return range && !refresh.targeted() && ScopeResolver.pair(server, a, b);
+        return !refresh.targeted() && ScopeResolver.pair(server, a, b);
     }
 
     @Inject(method = "updateNetworkOf", at = @At("RETURN"), require = 1, allow = 1)

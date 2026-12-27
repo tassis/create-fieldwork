@@ -1,5 +1,6 @@
 package dev.tassis.createfieldwork.mixin.schematic.client;
 
+import com.llamalad7.mixinextras.injector.wrapmethod.WrapMethod;
 import com.llamalad7.mixinextras.injector.wrapoperation.Operation;
 import com.llamalad7.mixinextras.injector.wrapoperation.WrapOperation;
 import com.simibubi.create.content.schematics.SchematicItem;
@@ -13,6 +14,7 @@ import dev.tassis.createfieldwork.schematic.client.SchematicClientState;
 import dev.tassis.createfieldwork.schematic.client.ControllerGesture;
 import dev.tassis.createfieldwork.schematic.client.OffhandProjectionBuffer;
 import dev.tassis.createfieldwork.schematic.client.SchematicGhostRenderer;
+import dev.tassis.createfieldwork.schematic.client.SchematicHandlerAccess;
 import net.minecraft.world.level.block.Mirror;
 import java.util.Set;
 import com.mojang.blaze3d.vertex.PoseStack;
@@ -31,9 +33,9 @@ import org.spongepowered.asm.mixin.injection.Inject;
 import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
 import org.spongepowered.asm.mixin.injection.callback.CallbackInfoReturnable;
 
-/** Independent native hand selection; no Traveler source or double-patch ordering assumption. */
+/** Keep the upstream selection and supply an offhand fallback only when it found nothing. */
 @Mixin(value = SchematicHandler.class, remap = false)
-public abstract class SchematicHandlerMixin {
+public abstract class SchematicHandlerMixin implements SchematicHandlerAccess {
     @Shadow private int activeHotbarSlot;
     @Shadow private ItemStack activeSchematicItem;
     @Shadow private boolean active;
@@ -45,27 +47,53 @@ public abstract class SchematicHandlerMixin {
     @Unique private Player fieldwork$player;
     @Unique private final BlueprintSyncEchoes fieldwork$echoes = new BlueprintSyncEchoes();
 
-    @Inject(method = "findBlueprintInHand", at = @At("HEAD"), cancellable = true, require = 1, allow = 1)
-    private void fieldwork$select(Player player, CallbackInfoReturnable<ItemStack> cir) {
+    @Override
+    public int fieldwork$slot() {
+        return activeHotbarSlot;
+    }
+
+    @Override
+    public void fieldwork$clearSyncCooldown() {
+        syncCooldown = 0;
+    }
+
+    @WrapMethod(method = "findBlueprintInHand(Lnet/minecraft/world/entity/player/Player;)Lnet/minecraft/world/item/ItemStack;")
+    private ItemStack fieldwork$select(Player player, Operation<ItemStack> upstream) {
+        var selected = upstream.call(player);
         var minecraft = Minecraft.getInstance();
-        var selected = BlueprintSelection.select(player);
         boolean worldChanged = fieldwork$world != minecraft.level || fieldwork$player != player;
         if (worldChanged) fieldwork$echoes.clear();
-        fieldwork$world = minecraft.level; fieldwork$player = player;
-        if (selected == null) {
-            activeSchematicItem = null; activeHotbarSlot = 0; active = false; syncCooldown = 0;
-            fieldwork$previousSlot = -1; fieldwork$previous = ItemStack.EMPTY; fieldwork$echoes.clear();
-            cir.setReturnValue(null); return;
+        fieldwork$world = minecraft.level;
+        fieldwork$player = player;
+        // Create selects by filename, but loadSettings leaves the outline and
+        // bounds uninitialized if the stack is still missing its dimensions.
+        if (selected == activeSchematicItem && BlueprintSelection.missingBounds(selected)) {
+            activeSchematicItem = null;
+            selected = null;
         }
-        var snapshot = BlueprintSyncEchoes.normalized(selected.stack());
+        if (selected == null && !BlueprintSelection.valid(player.getMainHandItem())
+            && BlueprintSelection.valid(player.getOffhandItem())) {
+            selected = player.getOffhandItem();
+            activeSchematicItem = selected;
+            activeHotbarSlot = BlueprintSelection.OFFHAND_SLOT;
+        }
+        if (!BlueprintSelection.valid(selected) || selected != activeSchematicItem) {
+            fieldwork$previousSlot = -1;
+            fieldwork$previous = ItemStack.EMPTY;
+            fieldwork$echoes.clear();
+            return selected;
+        }
+        var snapshot = BlueprintSyncEchoes.normalized(selected);
         boolean changed = !ItemStack.matches(fieldwork$previous, snapshot);
-        boolean echoed = changed && fieldwork$echoes.consume(selected.slot(), selected.stack());
-        if (worldChanged || fieldwork$previousSlot != selected.slot() || changed && !echoed) {
-            active = false; syncCooldown = 0; // initialize same-name but distinct deployment, don't sync old state into new slot
+        boolean echoed = changed && fieldwork$echoes.consume(activeHotbarSlot, selected);
+        if (worldChanged || fieldwork$previousSlot != activeHotbarSlot || changed && !echoed) {
+            // Never sync a previous deployment into a different same-name stack.
+            active = false;
+            syncCooldown = 0;
         }
-        activeSchematicItem = selected.stack(); activeHotbarSlot = selected.slot();
-        fieldwork$previousSlot = selected.slot(); fieldwork$previous = snapshot;
-        cir.setReturnValue(selected.stack());
+        fieldwork$previousSlot = activeHotbarSlot;
+        fieldwork$previous = snapshot;
+        return selected;
     }
     @Inject(method = "sync", at = @At("HEAD"), require = 1, allow = 1)
     private void fieldwork$expectEcho(CallbackInfo ci) {

@@ -2,7 +2,6 @@ package dev.tassis.createfieldwork.schematic.client;
 
 import com.simibubi.create.CreateClient;
 import dev.tassis.createfieldwork.platform.CreateFieldwork;
-import dev.tassis.createfieldwork.mixin.schematic.client.SchematicHandlerAccessor;
 import dev.tassis.createfieldwork.schematic.input.BlueprintSelection;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.multiplayer.ClientLevel;
@@ -38,12 +37,11 @@ public final class FieldworkClientEvents {
         var mc = Minecraft.getInstance(); var handler = CreateClient.SCHEMATIC_HANDLER;
         if (mc.player == null || mc.level == null || mc.screen != null || !handler.isActive()
             || !BlueprintSelection.valid(handler.getActiveSchematicItem())) return;
-        var accessor = (SchematicHandlerAccessor) handler;
         // Create's cooldown only schedules its next periodic sync. Even at zero,
         // force one immediately before vanilla swaps the server-side slots so the
         // destination hand cannot initialize from an older item transform.
         handler.sync();
-        accessor.fieldwork$syncCooldown(0);
+        ((SchematicHandlerAccess) handler).fieldwork$clearSyncCooldown();
     }
     @SubscribeEvent(priority = EventPriority.HIGHEST) public static void key(InputEvent.Key event) {
         var options = Minecraft.getInstance().options;
@@ -59,7 +57,7 @@ public final class FieldworkClientEvents {
         String status = SchematicClientState.status();
         var text = status.equals("partial") ? Component.translatable("gui.create_fieldwork.schematic.partial", SchematicClientState.cached(), SchematicClientState.total())
             : Component.translatable("gui.create_fieldwork.schematic." + status);
-        if (status.equals("partial") && ((SchematicHandlerAccessor) CreateClient.SCHEMATIC_HANDLER).fieldwork$slot() == 40 && !SchematicClientState.supportsGhostHiding())
+        if (status.equals("partial") && !SchematicClientState.supportsGhostHiding())
             text = text.copy().append(" — ").append(Component.translatable("gui.create_fieldwork.schematic.hide_budget"));
         event.getGuiGraphics().drawString(mc.font, text, 8, 8, 0xDAD6CD);
         var hovered = SchematicClientState.hoveredBlock(CreateClient.SCHEMATIC_HANDLER);

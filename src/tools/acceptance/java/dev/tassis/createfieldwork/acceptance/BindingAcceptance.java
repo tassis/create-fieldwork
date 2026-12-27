@@ -100,6 +100,7 @@ final class BindingAcceptance {
             check.accept("actual offhand use-first binds its own device ID", offhandId != null && !id.equals(offhandId));
             MembershipSettle.settle(state, IsolationRuntime.key(a));
             input(actor, true); signal("native offhand packet controls authorized A", inside, 15); signal("offhand managed packet stays off WORLD", world, 0);
+            new ControllerMutationAcceptance(actor, inside, simulated, check).offhand();
             input(actor, false); signal("offhand release withdraws A", inside, 0);
             input(actor, true); actor.setShiftKeyDown(true); actor.setXRot(-90);
             ControllerResetCrafting.craft(actor, InteractionHand.OFF_HAND);
@@ -187,6 +188,27 @@ final class BindingAcceptance {
             actor.getMainHandItem().set(AllDataComponents.LINKED_CONTROLLER_ITEMS, originalProgram);
             actor.getInventory().setChanged(); input(actor, false); input(actor, true);
             signal("restored managed program permits a fresh A press", inside, 15);
+            actor.getMainHandItem().set(AllDataComponents.LINKED_CONTROLLER_ITEMS, ItemContainerContents.EMPTY);
+            BindingFaults.arm("initial-withdrawal");
+            actor.getInventory().setChanged();
+            check.accept("committed inventory mutation tolerates receiver failure", BindingFaults.reached);
+            state.controllers().postTick();
+            signal("post-tick retry withdraws managed power", inside, 0);
+            actor.getMainHandItem().set(AllDataComponents.LINKED_CONTROLLER_ITEMS, originalProgram);
+            actor.getInventory().setChanged();
+            input(actor, false);
+            input(actor, true);
+            signal("fresh input restores managed power after retry", inside, 15);
+            BindingFaults.arm("initial-withdrawal");
+            try {
+                state.controllers().beginPlayerTransition(actor);
+                throw new AssertionError("failed withdrawal must abort a pending dimension transfer");
+            } catch (IllegalStateException expected) {
+                if (!BindingFaults.reached) throw expected;
+            }
+            state.controllers().postTick();
+            signal("failed pre-transfer withdrawal restores the managed session", inside, 15);
+            new ControllerMutationAcceptance(actor, inside, simulated, check).mainHand();
             int selectedSlot = actor.getInventory().selected;
             int alternateSlot = (selectedSlot + 1) % 9;
             actor.getInventory().setItem(alternateSlot, new ItemStack(Items.STICK));
@@ -213,6 +235,21 @@ final class BindingAcceptance {
             actor.setItemInHand(InteractionHand.MAIN_HAND, afterDrop); controller = actor.getMainHandItem();
             input(actor, false); input(actor, true);
             signal("replacing a dropped managed controller permits a fresh A press", inside, 15);
+            var afterDropAll = controller.copy();
+            listener.handlePlayerAction(new net.minecraft.network.protocol.game.ServerboundPlayerActionPacket(
+                net.minecraft.network.protocol.game.ServerboundPlayerActionPacket.Action.DROP_ALL_ITEMS,
+                BlockPos.ZERO, Direction.DOWN));
+            signal("drop-all withdraws managed power through inventory removal", inside, 0);
+            actor.setItemSlot(net.minecraft.world.entity.EquipmentSlot.MAINHAND, afterDropAll);
+            controller = actor.getMainHandItem();
+            input(actor, false);
+            input(actor, true);
+            signal("direct main-hand equip permits a fresh press", inside, 15);
+            actor.setItemSlot(net.minecraft.world.entity.EquipmentSlot.MAINHAND, new ItemStack(Items.STICK));
+            signal("direct main-hand replacement withdraws managed power", inside, 0);
+            actor.setItemInHand(InteractionHand.MAIN_HAND, controller);
+            input(actor, false);
+            input(actor, true);
             actor.setItemInHand(InteractionHand.MAIN_HAND, new ItemStack(Items.STICK));
             signal("replacing managed controller withdraws A before inventory mutation returns", inside, 0);
             actor.setItemInHand(InteractionHand.MAIN_HAND, controller); input(actor, false); input(actor, true);
@@ -501,7 +538,7 @@ final class BindingAcceptance {
                 state.playerSessions().bind(replacement); LinkedControllerServerHandler.tick(level);
                 signal("same UUID new session cannot inherit old managed press", other, 0);
                 input(replacement, true); signal("new session with actual device can fresh-press B", other, 15);
-                replacement.setGameMode(net.minecraft.world.level.GameType.SPECTATOR); LinkedControllerServerHandler.tick(level);
+                replacement.setGameMode(net.minecraft.world.level.GameType.SPECTATOR);
                 signal("spectator transition withdraws managed input", other, 0);
                 replacement.setGameMode(net.minecraft.world.level.GameType.SURVIVAL); input(replacement, true);
                 signal("valid game mode fresh press recovers B", other, 15);

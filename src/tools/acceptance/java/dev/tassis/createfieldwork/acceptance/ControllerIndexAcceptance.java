@@ -71,6 +71,22 @@ final class ControllerIndexAcceptance {
             var otherTransport = new ControllerAcceptance.Transport();
             new ServerGamePacketListenerImpl(level.getServer(), otherTransport, other, CommonListenerCookie.createInitial(other.getGameProfile(), false));
             other.setPos(4.5, 120, 96.5); level.addNewPlayer(other);
+            check.accept("unrelated inventory has no endpoint", selected(sources, "byPlayer", other.getUUID()) == 0);
+            var failedNetwork = RefreshScope.frequency(level.dimension(), endpoint.getNetworkKey());
+            BindingFaults.arm("initial-withdrawal");
+            try {
+                sources.refreshManagedAdd(failedNetwork);
+            } catch (IllegalStateException expected) {
+                if (!BindingFaults.reached) throw expected;
+            }
+            check.accept("first player's failed refresh retained", BindingFaults.reached && retry(sources).equals(failedNetwork));
+            BindingFaults.arm("initial-withdrawal");
+            other.getInventory().setChanged();
+            check.accept("unrelated inventory cannot run or discard retry", !BindingFaults.reached && retry(sources).equals(failedNetwork));
+            sources.postTick();
+            check.accept("repeat failure stays on tick without escaping", BindingFaults.reached && retry(sources).equals(failedNetwork));
+            sources.postTick();
+            check.accept("tick retries without another player operation", retry(sources).isEmpty());
             var otherController = AllItems.LINKED_CONTROLLER.asStack();
             otherController.set(AllDataComponents.LINKED_CONTROLLER_ITEMS,
                 ItemContainerContents.fromItems(List.of(new ItemStack(Items.GOLD_INGOT), new ItemStack(Items.REDSTONE))));
@@ -78,6 +94,16 @@ final class ControllerIndexAcceptance {
             try {
                 new LinkedControllerInputPacket(List.of(0), true).handle(other);
                 check.accept("unrelated player and frequency register a second independent endpoint", size(sources, "endpoints") == 2);
+                var otherEntries = (java.util.Collection<?>) LinkedControllerServerHandler.receivedInputs.get(level).get(other.getUUID());
+                var otherEndpoint = (IRedstoneLinkable) otherEntries.iterator().next();
+                var otherTagged = (ControllerEndpoint) otherEndpoint;
+                otherTagged.fieldwork$published(Scope.PENDING);
+                sources.retainRefresh(failedNetwork);
+                other.getInventory().setChanged();
+                check.accept("second player's own refresh completes without consuming the first player's retry",
+                    otherTagged.fieldwork$published() == Scope.WORLD && retry(sources).equals(failedNetwork));
+                sources.postTick();
+                check.accept("only the tick consumes the outstanding frequency", retry(sources).isEmpty());
                 var heartbeat = ControllerWorkMetrics.measure(() ->
                     new LinkedControllerInputPacket(List.of(0), true).handle(actor));
                 check.accept("actual heartbeat/updatePosition visits only its exact endpoint",
@@ -157,6 +183,22 @@ final class ControllerIndexAcceptance {
             check.accept("failed native add restores capture metadata without committing ownership",
                 addFailed && size(sources, "endpoints") == 0);
 
+            var radios = com.simibubi.create.Create.REDSTONE_LINK_NETWORK_HANDLER.networksIn(level);
+            var beforeAdd = java.util.List.copyOf(radios.getOrDefault(endpoint.getNetworkKey(), java.util.Set.of()));
+            AcceptanceFaults.throwAfterNativeAdd = true;
+            try {
+                new LinkedControllerInputPacket(List.of(0), true).handle(actor);
+                throw new AssertionError("expected a failure after controller insertion");
+            } catch (IllegalStateException expected) {
+                if (!"after native add fault".equals(expected.getMessage())) throw expected;
+            } finally {
+                AcceptanceFaults.throwAfterNativeAdd = false;
+            }
+            var bucket = radios.getOrDefault(endpoint.getNetworkKey(), java.util.Set.of());
+            check.accept("failed manual input preserves existing radios, before=" + beforeAdd.size() + " after=" + bucket.size(),
+                bucket.size() == beforeAdd.size() && bucket.stream().allMatch(link -> beforeAdd.stream().anyMatch(old -> old == link)));
+            check.accept("failed manual input leaves no controller ownership", size(sources, "endpoints") == 0);
+
             rawInputs.put(actor.getUUID(), new RejectingCollection(false));
             new LinkedControllerInputPacket(List.of(0), true).handle(actor);
             check.accept("false collection add rolls back native and index ownership", size(sources, "endpoints") == 0);
@@ -204,7 +246,8 @@ final class ControllerIndexAcceptance {
             field(sources, "postTicks").setInt(sources, 199);
             sources.postTick();
             check.accept("bidirectional safety sweep purges index-only leak and reverse associations",
-                size(sources, "endpoints") == 0 && selected(sources, "byPlayer", actor.getUUID()) == 0);
+                size(sources, "endpoints") == 0 && selected(sources, "byPlayer", actor.getUUID()) == 0
+                    && retry(sources).isEmpty());
 
             new LinkedControllerInputPacket(List.of(0), true).handle(actor);
             check.accept("fresh endpoint can register after safety drift repairs", size(sources, "endpoints") == 1);

@@ -27,8 +27,14 @@ final class ControllerSourceSafetySweep {
 
     RefreshScope run() {
         RefreshScope changed = RefreshScope.none();
-        for (var level : state.server().getAllLevels()) {
-            changed = changed.union(run(level));
+        try {
+            for (var level : state.server().getAllLevels()) {
+                changed = changed.union(run(level));
+            }
+        } catch (RuntimeException | Error error) {
+            // A later level failed before the caller could refresh earlier repairs.
+            sources.retainRefresh(changed);
+            throw error;
         }
         return changed;
     }
@@ -104,9 +110,7 @@ final class ControllerSourceSafetySweep {
                 }
             }
             retained = retained.union(changed);
-            // Preserve publication/network obligations before native cleanup can
-            // throw or invoke a third-party callback.
-            sources.retainRefresh(retained);
+            // On success the caller refreshes changed. Only queue on failure.
             for (var owner : linkOwners.values()) {
                 owner.removeIf(candidate -> candidate == link);
             }

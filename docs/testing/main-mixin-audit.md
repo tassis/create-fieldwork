@@ -16,35 +16,142 @@ Method signatures below use short class names; source contains actual descriptor
 | Feature-qualified mixin | Target/match | Purpose/evidence |
 |---|---|---|
 | `platform.MinecraftServerMixin` | `MinecraftServer.stopServer()V` RETURN1; instance accessor | Phase close; no process-global server map |
-| `wireless.RedstoneLinkNetworkMixin` | `updateNetworkOf(LevelAccessor,IRedstoneLinkable)V` WrapMethod; `withinRange(IRedstoneLinkable,IRedstoneLinkable)Z` ordinal0/1, each1 | Original operation once then scope; targeted cold refresh prevents aggregate leakage; range7/15 and rotation |
+| `wireless.RedstoneLinkNetworkMixin` | `updateNetworkOf(LevelAccessor,IRedstoneLinkable)V` WrapMethod; `withinRange(IRedstoneLinkable,IRedstoneLinkable)Z` ordinal0/1, each1 | Reject missing server positions before projection; original operation once for located pairs then scope; targeted cold refresh prevents aggregate leakage; range7/15 and rotation |
 | Same | update RETURN1, `@Local(ordinal=0) int power` | Custom non-LinkBehaviour target callback; installed aggregate slot4; callback/fault cases |
 | `wireless.SimulatedReceiverMixin` | `AbstractLinkedReceiverBlockEntity.updateSignal()V` WrapMethod; first `getTransmittedStrength()I`, ordinal0, require1/allow1 | Deny before loop's second read; retain direction/raw/power; 7/15 and synchronous withdrawal |
-| `wireless.TrainConditionMixin` | `tickCompletion(Level,Train,CompoundTag)Z` WrapMethod; its `hasAnyLoadedPower(Couple)Z` INVOKE require1/allow1 | WORLD visibility/cache/PENDING; other callers unaffected |
-| `wireless.NetworkRegistrationMixin` | `addToNetwork`, `removeFromNetwork` and `onUnloadWorld(LevelAccessor)` WrapMethod, one exact method each | Capture source, epoch/publication, unload cleanup and last-member handling |
-| `wireless.LinkPublicationMixin` | `RedstoneLinkBlockEntity.read(CompoundTag,HolderLookup.Provider,boolean)V` TAIL require1/allow1 | Unregistered source indexing; reconstruction before Level attachment |
+| `wireless.TrainConditionMixin` | `tickCompletion(Level,Train,CompoundTag)Z` WrapMethod; its `hasAnyLoadedPower(Couple)Z` INVOKE require1/allow1 | WORLD visibility/cache/PENDING; invalidate the check on missing or mismatched context, including LOW |
+| `wireless.NetworkRegistrationMixin` | `addToNetwork`, `removeFromNetwork` and `onUnloadWorld(LevelAccessor)` WrapMethod, one exact method each | Visibility and publication tracking; only manual controller entries participate in ownership snapshots and failed-add cleanup |
+| `wireless.LinkPublicationMixin` | `RedstoneLinkBlockEntity.read(CompoundTag,HolderLookup.Provider,boolean)V` TAIL require1/allow1 | Record a pending transmitter read into an attached server block entity before registration |
 | `controller.routing.ManualControllerEntryMixin` | `LinkedControllerServerHandler$ManualFrequencyEntry` interface/unique fields; no replacement | Provenance/session/published-scope metadata |
 | `controller.routing.ControllerPacketMixin` | `handleItem`'s `receivePressed(...)V` INVOKE require1/allow1 | Validated server packet context for handheld/lectern input |
 | `controller.routing.ControllerHandlerMixin` | `receivePressed`'s `Collection.add(Object)Z` and `ManualFrequencyEntry.updatePosition(BlockPos)V`, each INVOKE require1/allow1 | Managed native-add recovery and accepted position/source reconciliation; no tick injection |
-| `controller.session.PlayerInventoryMixin` | Eight exact inventory mutators at RETURN; cardinalities 1 except `removeItemNoUpdate` require2/allow2 | Reconcile controller ownership after committed inventory changes |
-| `controller.session.PlayerHandMixin` | `LivingEntity.setItemInHand` RETURN require1/allow1 | Reconcile committed hand changes |
-| `controller.session.PlayerGameModeMixin` | `ServerPlayer.setGameMode`, one WrapMethod | Withdraw/reconcile across game-mode authority changes |
-| `controller.session.PlayerActionMixin` | `handleSetCarriedItem` RETURN1 and `handlePlayerAction` RETURN6 | Selected-slot and drop packet writes that bypass inventory mutators |
+| `controller.session.PlayerInventoryMixin` | `setItem` WrapMethod once; eight RETURN targets including `pickSlot`, each require1/allow1 except `removeItemNoUpdate` require2/allow2 | Keep absolute slot indices, skip unrelated writes and empty indexed removals, observe pick after native selection and swap |
+| `controller.session.PlayerHandMixin` | `Player.setItemSlot` RETURN require1/allow1 | Reconcile committed main/offhand writes only, including direct equip and hand swap |
+| `controller.session.PlayerGameModeMixin` | `ServerPlayerGameMode.changeGameModeForPlayer`, immediately after the `setGameModeForPlayer` INVOKE require1/allow1 | Observe committed changes from player and direct calls before outbound updates |
+| `controller.session.PlayerActionMixin` | `handleSetCarriedItem` RETURN require1/allow1 | Direct selected-slot write; both drop packets already reach `Inventory.removeItem(II)` |
 | `controller.session.PlayerDimensionMixin` | `ServerPlayer.changeDimension`, one WrapMethod | Withdraw/reconcile across dimension changes |
 | `controller.lectern.LecternControllerIdentityMixin` | `setController` WrapMethod; `startUsing`, `stopUsing`, `createLinkedController`, `dropController`, `write`, `writeSafe`, `read`, each require1/allow1 | Device/reset identity persistence and lectern endpoint reconciliation |
-| `controller.lectern.LecternRemovalMixin` | `BlockEntity.setRemoved` RETURN require1/allow1 | Remove/reconcile lectern endpoint ownership |
 | `controller.lectern.ControllerInteractionMixin` | `LinkedControllerItem.onItemUseFirst` and `use`, HEAD cancellable require1/allow1 | Server-authorized reset/binding interaction priority |
-| `controller.reset.ControllerResetCraftingMixin` | `ResultSlot.checkTakeAchievements` HEAD require1/allow1 | Commit pending controller reset before result becomes ordinary |
 | `schematic.StructureTemplateAccessor` | `StructureTemplate.palettes` accessor | Exact template palette access; no injection replacement |
-| `schematic.client.SchematicHandlerAccessor` | Accessors for `activeHotbarSlot` and `syncCooldown` getter/setter | Narrow client state access |
 | `schematic.client.SchematicTransformationAccessor` | Accessors for rotation, current/previous position and target | Narrow transformation state access |
-| `schematic.client.SchematicHandlerMixin` | Five hooks require1/allow1 plus renderer INVOKE require3/allow3 | Offhand selection/sync/capture/input, local Position acknowledgement and three mirrored ghost passes |
+| `schematic.client.SchematicHandlerMixin` | `findBlueprintInHand(Lnet/minecraft/world/entity/player/Player;)Lnet/minecraft/world/item/ItemStack;` WrapMethod once, four hooks require1/allow1 plus renderer INVOKE require3/allow3 | Call upstream first, exclude incomplete schematics, allow offhand fallback; sync/capture/input, local Position acknowledgement and three mirrored ghost passes |
 | `schematic.client.SchematicRendererMixin` | `drawLayer` block-state INVOKE and `render` BE-helper INVOKE, each require1/allow1 | Hidden-ghost model and block-entity submission masks |
 | `schematic.client.SchematicOffhandOverlayMixin` | `SchematicHotbarSlotOverlay.renderOn` HEAD cancellable require1/allow1 | Suppress native selected-slot overlay for offhand assistance |
 | `schematic.client.ClientBlockChangesMixin` | `LevelChunk.setBlockState` RETURN require1 | Coalesce native schematic cache rebuild after client block changes |
 
-These 20 common and six client entries match the 26 classes listed across the two
+These 17 common and five client entries match the 22 classes listed across the two
 strict production configs. No `Level#getSignal` interception, player-move
 authority hook or replacement of the full network handler is used.
+
+### Controller mutation and removal checks (2026-12-27)
+
+The `pickSlot` return covers the survival pick packet's direct list writes.
+`replaceWith` writes all 41 slots through `setItem`, then assigns `selected`.
+The wrapper calls vanilla `setItem` once with the original arguments and
+checks the absolute slot after completion. The game-mode injection follows
+the sole committed write, after cancellation and unchanged-mode exits.
+
+The former `SmartBlockEntity.setRemoved` injection is gone. Create 6.0.10
+marks the instance removed through its superclass, skips `remove()` for
+chunk unload, then calls `invalidate()` on both paths. Its behaviour consumer
+invokes `BlockEntityBehaviour.unload()V`. `LecternRemovalBehaviour` uses
+`attachBehaviourLate` during server input capture, including before the first
+lectern tick. It adds no per-tick controller checks or persistent data.
+Withdrawal still follows superclass capability notifications and now runs
+inside Create's behaviour iteration. Relative order with other behaviours
+is unspecified. Recheck the two removal paths on Create upgrades.
+See the [comparison and regression results](redstone-link-isolator-acceptance.md#controller-mutations-and-lectern-removal--2026-12-27).
+
+### External input checks (2026-12-27)
+
+The pinned Sable redirect projects two distinct endpoints with
+`JOMLConversion.atCenterOf` before the scope check. Both existing range
+wrappers check for missing server positions first. This adds location reads
+to the pair path and assumes getters are stable for the operation. Valid
+pairs still use the original projection, frequency and distance rules.
+The controller position snapshot also tolerates a missing previous position
+so a valid packet can restore the entry.
+
+Create's `findBlueprintInHand` tests file presence. `loadSettings` can
+return before setting bounds, but `DeployTool.updateSelection` reads
+`getBounds().getCenter()` on an active handler. The selection wrapper
+discards an incomplete result only when it is the handler's active stack.
+Both hands require bounds for Fieldwork selection. See the
+[fault and recovery checks](redstone-link-isolator-acceptance.md#external-input-checks--2026-12-27).
+
+### Removal tests and replacements (2026-12-27)
+
+Disabling each of the previous 25 entries individually exposed a failing
+probe for each. Missing interfaces and accessor class-loading failures show
+where callers depend on a transformation. They do not prove a separate
+Mixin is required. Two substitutions passed independent probes:
+
+- The optional integration registers `ControllerReset.onCrafted` for
+  `PlayerEvent.ItemCraftedEvent`. On the pinned stack the event occurs
+  after `onCraftedBy` for a positive removal count, before ingredient
+  consumption. This removes the injection into vanilla `ResultSlot`.
+- `SchematicHandlerMixin` implements the ordinary `SchematicHandlerAccess`
+  interface using its existing `activeHotbarSlot:I` and `syncCooldown:I`
+  shadows. Client code can read the slot and clear the cooldown. There is
+  no second accessor transformation or new injection point. Both private
+  field names still need verification on Create upgrades.
+
+`ManualControllerEntryMixin` retains source and publication metadata. Its
+former `restricted` flag only traveled through snapshot and restore paths.
+Authorization uses the current source and published scope.
+
+Two omissions needed more targeted checks. Chunk indexing covered the
+original packed-load test without `LinkPublicationMixin`, but a newly
+attached transmitter read then let a LOW condition complete early.
+Without `ClientBlockChangesMixin` a matching ghost stayed hidden on the
+next comparison tick after the block changed. See the
+[combined verification](redstone-link-isolator-acceptance.md#mixin-reduction--2026-12-27).
+
+### Compatibility review (2026-12-27)
+
+`ServerGamePacketListenerImpl.handlePlayerAction` no longer needs a match on
+all six returns. The pinned swap and drop paths reach the hand and inventory
+methods below. `handleSetCarriedItem` writes the selected index directly, so
+the packet hook remains. The game-mode callback can be cancelled before the
+write. Dimension travel needs withdrawal before the call and restoration if
+the transfer does not complete. See the [controller constraints](../design/controller-binding-v02.md).
+
+The train adapter wraps
+`tickCompletion(Lnet/minecraft/world/level/Level;Lcom/simibubi/create/content/trains/entity/Train;Lnet/minecraft/nbt/CompoundTag;)Z`
+and its single `hasAnyLoadedPower(Lnet/createmod/catnip/data/Couple;)Z` call.
+Create writes `LastChecked` before reading power and inverts the result for
+LOW. The outer wrapper therefore rejects the entire check and removes the
+stamp if the prepared answer was lost or the frequency changed.
+
+`RedstoneLinkNetworkHandler.addToNetwork` and `removeFromNetwork` each use
+`(Lnet/minecraft/world/level/LevelAccessor;Lcom/simibubi/create/content/redstone/link/IRedstoneLinkable;)V`.
+For ordinary server endpoints Fieldwork invalidates visibility and records
+successful LinkBehaviour publication. Only manual entries need provenance
+capture before Create calls receivers and rollback if insertion fails.
+See [regression evidence](redstone-link-isolator-acceptance.md#mixin-compatibility-and-controller-retries--2026-12-27).
+
+The lectern guard uses the original weak reference and the loaded chunk's existing entry.
+An immediate level lookup can create a replacement during the removal loop.
+For `setController`, failed native assignments retain Create's own program
+write unless the old or incoming controller carries a Fieldwork device or
+pending reset. Those two fields must stay paired with the program.
+See the [removal and assignment checks](redstone-link-isolator-acceptance.md#lectern-removal-and-assignment--2026-12-27).
+
+The remaining compatibility risks depend on the installed transformations:
+
+- The two Create range calls, local aggregate and first Simulated strength
+  read are sensitive to changes in loop order and local variables. Keep the
+  strict matches and recheck the transformed methods on upgrades.
+- Controller packet capture, manual entry metadata and the handler's two
+  operations preserve provenance across insertion and heartbeat. Create adds
+  the radio before its collection entry; removing recovery for a rejected
+  collection insert would leave a transmitter without its player entry.
+- `Inventory` writes and controller interactions protect immediate withdrawal
+  and pending-reset denial. The crafting event covers actual extraction.
+- Client chunk invalidation still observes `LevelChunk.setBlockState` returns.
+  The handler rejects other worlds and positions outside the current comparison.
+  The renderer depends on Create's block and block-entity submission calls.
+  Keep external renderer and shader combinations in player acceptance.
 
 ## Lifecycle ordering follow-up (2026-11-22)
 
@@ -77,14 +184,13 @@ exact JVM descriptors. Cardinalities remain those in the table above.
 | `LinkedControllerServerHandler` | `receivePressed(Lnet/minecraft/world/level/LevelAccessor;Lnet/minecraft/core/BlockPos;Ljava/util/UUID;Ljava/util/List;Z)V` |
 | `Collection` invocation in `receivePressed` | `add(Ljava/lang/Object;)Z` |
 | `ManualFrequencyEntry` invocation in `receivePressed` | `updatePosition(Lnet/minecraft/core/BlockPos;)V` |
-| `Inventory` | `setItem(ILnet/minecraft/world/item/ItemStack;)V`; `removeItem(II)Lnet/minecraft/world/item/ItemStack;`; `removeItem(Lnet/minecraft/world/item/ItemStack;)V`; `removeItemNoUpdate(I)Lnet/minecraft/world/item/ItemStack;`; `dropAll()V`; `clearContent()V`; `replaceWith(Lnet/minecraft/world/entity/player/Inventory;)V`; `setChanged()V` |
-| `LivingEntity` | `setItemInHand(Lnet/minecraft/world/InteractionHand;Lnet/minecraft/world/item/ItemStack;)V` |
-| `ServerPlayer` | `setGameMode(Lnet/minecraft/world/level/GameType;)Z`; `changeDimension(Lnet/minecraft/world/level/portal/DimensionTransition;)Lnet/minecraft/world/entity/Entity;` |
-| `ServerGamePacketListenerImpl` | `handleSetCarriedItem(Lnet/minecraft/network/protocol/game/ServerboundSetCarriedItemPacket;)V`; `handlePlayerAction(Lnet/minecraft/network/protocol/game/ServerboundPlayerActionPacket;)V` |
+| `Inventory` | `setItem(ILnet/minecraft/world/item/ItemStack;)V`; `pickSlot(I)V`; `removeItem(II)Lnet/minecraft/world/item/ItemStack;`; `removeItem(Lnet/minecraft/world/item/ItemStack;)V`; `removeItemNoUpdate(I)Lnet/minecraft/world/item/ItemStack;`; `dropAll()V`; `clearContent()V`; `replaceWith(Lnet/minecraft/world/entity/player/Inventory;)V`; `setChanged()V` |
+| `Player` | `setItemSlot(Lnet/minecraft/world/entity/EquipmentSlot;Lnet/minecraft/world/item/ItemStack;)V` |
+| `ServerPlayer` | `changeDimension(Lnet/minecraft/world/level/portal/DimensionTransition;)Lnet/minecraft/world/entity/Entity;` |
+| `ServerPlayerGameMode` | `changeGameModeForPlayer(Lnet/minecraft/world/level/GameType;)Z`; after `setGameModeForPlayer(Lnet/minecraft/world/level/GameType;Lnet/minecraft/world/level/GameType;)V` |
+| `ServerGamePacketListenerImpl` | `handleSetCarriedItem(Lnet/minecraft/network/protocol/game/ServerboundSetCarriedItemPacket;)V` |
 | `LecternControllerBlockEntity` | `setController(Lnet/minecraft/world/item/ItemStack;)V`; `startUsing(Lnet/minecraft/world/entity/player/Player;)V`; `stopUsing(Lnet/minecraft/world/entity/player/Player;)V`; `createLinkedController()Lnet/minecraft/world/item/ItemStack;`; `dropController(Lnet/minecraft/world/level/block/state/BlockState;)V`; `write(Lnet/minecraft/nbt/CompoundTag;Lnet/minecraft/core/HolderLookup$Provider;Z)V`; `writeSafe(Lnet/minecraft/nbt/CompoundTag;Lnet/minecraft/core/HolderLookup$Provider;)V`; `read(Lnet/minecraft/nbt/CompoundTag;Lnet/minecraft/core/HolderLookup$Provider;Z)V` |
-| `BlockEntity` | `setRemoved()V` |
 | `LinkedControllerItem` | `onItemUseFirst(Lnet/minecraft/world/item/ItemStack;Lnet/minecraft/world/item/context/UseOnContext;)Lnet/minecraft/world/InteractionResult;`; `use(Lnet/minecraft/world/level/Level;Lnet/minecraft/world/entity/player/Player;Lnet/minecraft/world/InteractionHand;)Lnet/minecraft/world/InteractionResultHolder;` |
-| `ResultSlot` | `checkTakeAchievements(Lnet/minecraft/world/item/ItemStack;)V` |
 
 The packet wrapper invokes the exact `receivePressed` descriptor above. The
 handler wrappers invoke the exact `Collection.add` and `ManualFrequencyEntry`

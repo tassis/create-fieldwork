@@ -224,6 +224,7 @@ neoForge {
                 ? 'run-fieldwork-ponder-base' : 'run-fieldwork-ponder-integrated')
             systemProperty 'fieldwork.ponder.expectedIntegrated', (!providers.gradleProperty('ponderCreateOnly').isPresent()).toString()
             systemProperty 'fieldwork.ponder.visual', providers.gradleProperty('ponderVisualSmoke').isPresent().toString()
+            systemProperty 'fieldwork.ponder.radio', providers.gradleProperty('ponderRadioSmoke').isPresent().toString()
             systemProperty 'fieldwork.ponder.language', providers.gradleProperty('ponderLanguage').getOrElse('en_us')
             systemProperty 'fieldwork.ponder.report', layout.buildDirectory.file(
                 providers.gradleProperty('ponderCreateOnly').isPresent() ? 'ponder-smoke-base.json' : 'ponder-smoke-integrated.json').get().asFile.absolutePath
@@ -246,6 +247,7 @@ tasks.register('verifyFieldworkPonder') {
         if (result.passed != true || result.integrated != integrated || result.scenes != (integrated ? 3 : 0) ||
             result.replays != result.scenes || result.visual != providers.gradleProperty('ponderVisualSmoke').isPresent() ||
             result.language != providers.gradleProperty('ponderLanguage').getOrElse('en_us') ||
+            (providers.gradleProperty('ponderRadioSmoke').isPresent() && (!integrated || result.radioPassed != true)) ||
             (providers.gradleProperty('ponderVisualSmoke').isPresent() && result.tablePrintOnly != true)) {
             throw new GradleException("Ponder client verification failed: ${result}")
         }

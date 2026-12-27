@@ -4,6 +4,8 @@ import com.mojang.authlib.GameProfile;
 import com.simibubi.create.AllBlocks;
 import com.simibubi.create.AllItems;
 import com.simibubi.create.AllDataComponents;
+import com.simibubi.create.Create;
+import com.simibubi.create.content.redstone.link.IRedstoneLinkable;
 import com.simibubi.create.content.redstone.link.LinkBehaviour;
 import com.simibubi.create.content.redstone.link.RedstoneLinkBlock;
 import com.simibubi.create.content.redstone.link.RedstoneLinkBlockEntity;
@@ -16,6 +18,7 @@ import dev.ryanhcode.sable.Sable;
 import dev.ryanhcode.sable.api.SubLevelAssemblyHelper;
 import dev.ryanhcode.sable.api.sublevel.SubLevelContainer;
 import dev.ryanhcode.sable.companion.math.BoundingBox3i;
+import dev.tassis.createfieldwork.controller.reset.ControllerReset;
 import dev.tassis.createfieldwork.isolator.lifecycle.IsolationRuntime;
 import dev.tassis.createfieldwork.platform.registry.FieldworkContent;
 import dev.tassis.createfieldwork.platform.FieldworkStateAccess;
@@ -41,11 +44,13 @@ import net.minecraft.world.entity.MoverType;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.item.Items;
 import net.minecraft.world.item.component.ItemContainerContents;
+import net.minecraft.world.level.ChunkPos;
 import net.minecraft.world.level.GameType;
 import net.minecraft.world.level.Level;
 import net.minecraft.world.level.portal.DimensionTransition;
 import net.minecraft.world.level.block.Blocks;
 import net.minecraft.world.phys.Vec3;
+import net.neoforged.neoforge.capabilities.ICapabilityInvalidationListener;
 import org.joml.Vector3d;
 
 import java.net.InetSocketAddress;
@@ -99,7 +104,13 @@ final class ControllerAcceptance {
             signal("rotation-only player packet cannot grant private handheld access", inside, 0);
             signal("rotation-only player packet preserves ordinary WORLD input", outside, 15);
             var entries = LinkedControllerServerHandler.receivedInputs.get(level).get(actor.getUUID());
-            check.accept("actual controller uses original player WORLD distance position", ((com.simibubi.create.content.redstone.link.IRedstoneLinkable) entries.iterator().next()).getLocation().equals(actor.blockPosition()));
+            var input = (IRedstoneLinkable) entries.iterator().next();
+            check.accept("actual controller uses original player WORLD distance position", input.getLocation().equals(actor.blockPosition()));
+            LinkedControllerServerHandler.receivePressed(level, null, actor.getUUID(), List.of(input.getNetworkKey()), true);
+            signal("unlocated external controller update withdraws WORLD power", outside, 0);
+            new LinkedControllerInputPacket(List.of(0), true).handle(actor);
+            check.accept("controller packet restores position after an unlocated update", actor.blockPosition().equals(input.getLocation()));
+            signal("valid packet restores WORLD power", outside, 15);
 
             // This frequency has only an ordinary WORLD controller and WORLD
             // receivers. Craft marker changes must not reclassify it private.
@@ -240,6 +251,15 @@ final class ControllerAcceptance {
             BlockPos lecternPos = stored.offset(2, 0, 0);
             level.setBlock(lecternPos, AllBlocks.LECTERN_CONTROLLER.getDefaultState(), 3);
             var lectern = (LecternControllerBlockEntity) level.getBlockEntity(lecternPos);
+            failAssignment(lectern, item.copy());
+            check.accept("ordinary assignment failure leaves Create's program write intact",
+                item.get(AllDataComponents.LINKED_CONTROLLER_ITEMS).equals(
+                    lectern.getController().get(AllDataComponents.LINKED_CONTROLLER_ITEMS)));
+            failAssignment(lectern, ControllerReset.preview(AllItems.LINKED_CONTROLLER.asStack()));
+            check.accept("incoming pending reset alone protects the existing program on failure",
+                item.get(AllDataComponents.LINKED_CONTROLLER_ITEMS).equals(
+                    lectern.getController().get(AllDataComponents.LINKED_CONTROLLER_ITEMS))
+                    && !ControllerReset.pending(lectern.getController()));
             lectern.setController(item.copy());
             // Lectern reach is only 0.4 * BLOCK_INTERACTION_RANGE. Stand beside
             // its projected position, on an ordinary WORLD support block.
@@ -252,7 +272,10 @@ final class ControllerAcceptance {
             check.accept("lectern operator is actually outside craft tracking", Sable.HELPER.getTrackingSubLevel(actor) == null);
             lectern.tryStartUsing(actor);
             check.accept("actual lectern validates WORLD-side active operator", lectern.isUsedBy(actor));
+            int originalBehaviours = lectern.getAllBehaviours().size();
             new LinkedControllerInputPacket(List.of(0), true, lecternPos).handle(actor);
+            check.accept("first lectern input attaches one removal behaviour",
+                lectern.getAllBehaviours().size() == originalBehaviours + 1);
             state.refresh().refresh();
             signal("private lectern follows source block rather than WORLD operator", inside, 15);
             signal("private lectern does not leak through WORLD operator", outside, 0);
@@ -286,14 +309,51 @@ final class ControllerAcceptance {
             new LinkedControllerInputPacket(List.of(0), false, lecternPos).handle(actor);
             new LinkedControllerInputPacket(List.of(0), true, lecternPos).handle(actor);
             signal("ordinary lectern fresh press prepares removal seam", inside, 15);
-            lectern.setRemoved();
+            check.accept("lectern input reuse keeps one removal behaviour",
+                lectern.getAllBehaviours().size() == originalBehaviours + 1);
+            lectern.invalidate();
+            signal("invalidation of a live lectern preserves power", inside, 15);
+            level.invalidateCapabilities(lecternPos);
+            level.invalidateCapabilities(new ChunkPos(lecternPos));
+            signal("unrelated capability changes preserve lectern power", inside, 15);
+            removeWithObservers(lectern, inside);
             signal("lectern removal callback withdraws indexed output before returning", inside, 0);
+            var remaining = level.getChunkAt(lecternPos).getBlockEntities().get(lecternPos);
+            check.accept("removal does not create a replacement lectern", remaining == null || remaining == lectern);
+            lectern.clearRemoved();
+            lectern.setController(item.copy());
+            signal("same lectern can resume its live input after clearRemoved", inside, 15);
+            lectern.setRemoved();
+            signal("second removal withdraws without another packet", inside, 0);
+
+            new LinkedControllerInputPacket(List.of(0), false).handle(actor);
+            LinkedControllerServerHandler.tick(level);
+            // Exercise the actual unload loop in a disposable chunk while the
+            // receiver remains loaded elsewhere. A creating lookup during
+            // setRemoved would mutate the map being traversed by the chunk.
+            var unloadPos = origin.offset(20, 0, 4);
+            var unloadChunk = level.getChunkAt(unloadPos);
+            check.accept("lectern unload fixture owns an empty chunk", unloadChunk.getBlockEntities().isEmpty());
+            level.setBlock(unloadPos.below(), Blocks.STONE.defaultBlockState(), 3);
+            level.setBlock(unloadPos, AllBlocks.LECTERN_CONTROLLER.getDefaultState(), 3);
+            var unloading = (LecternControllerBlockEntity) level.getBlockEntity(unloadPos);
+            unloading.setController(item.copy());
+            listener.teleport(unloadPos.getX() + .5, unloadPos.getY() + .1, unloadPos.getZ() + 1.5, 0, 0);
+            acknowledge(listener);
+            actor.getPersistentData().remove("IsUsingLecternController");
+            unloading.tryStartUsing(actor);
+            new LinkedControllerInputPacket(List.of(0), true, unloadPos).handle(actor);
+            signal("WORLD lectern powers a receiver in another chunk", outside, 15);
+            unloadChunk.clearAllBlockEntities();
+            check.accept("chunk unload completes without recreating a lectern",
+                unloading.isRemoved() && unloadChunk.getBlockEntities().isEmpty());
+            signal("unloaded WORLD lectern withdraws before chunk cleanup returns", outside, 0);
+            new LinkedControllerInputPacket(List.of(0), false).handle(actor);
+            LinkedControllerServerHandler.tick(level);
 
             // Create's server tick calls stopUsing(null) when the recorded user
             // entity disappears. That native stop must synchronously withdraw an
             // ordinary WORLD lectern even though its Fieldwork actor is invalid.
-            new LinkedControllerInputPacket(List.of(0), false).handle(actor);
-            LinkedControllerServerHandler.tick(level);
             BlockPos missingUserLecternPos = ground.offset(1, 1, 0);
             level.setBlock(missingUserLecternPos.below(), Blocks.STONE.defaultBlockState(), 3);
             level.setBlock(missingUserLecternPos, AllBlocks.LECTERN_CONTROLLER.getDefaultState(), 3);
@@ -335,6 +395,55 @@ final class ControllerAcceptance {
             LinkedControllerServerHandler.tick(level);
             level.removePlayerImmediately(actor, Entity.RemovalReason.DISCARDED);
             transport.embedded.finishAndReleaseAll();
+        }
+    }
+
+    private void removeWithObservers(LecternControllerBlockEntity lectern, RedstoneLinkBlockEntity inside) {
+        var pos = lectern.getBlockPos();
+        var network = Create.REDSTONE_LINK_NETWORK_HANDLER;
+        var receiver = new NetworkAcceptance.Listener(inside.getBlockPos(),
+            inside.getBehaviour(LinkBehaviour.TYPE).getNetworkKey());
+        network.addToNetwork(level, receiver);
+        try {
+            network.updateNetworkOf(level, inside.getBehaviour(LinkBehaviour.TYPE));
+            check.accept("external receiver is powered before lectern removal", receiver.signal == 15);
+            // Weak listeners must stay live through both invalidations. A receiver
+            // may invalidate the same position while reacting to loss of power.
+            var listeners = new ArrayList<ICapabilityInvalidationListener>();
+            int[] calls = new int[32];
+            for (int i = 0; i < calls.length; i++) {
+                int index = i;
+                ICapabilityInvalidationListener observer = () -> ++calls[index] < 2;
+                listeners.add(observer);
+                level.registerCapabilityListener(pos, observer);
+            }
+            int[] notified = {-1};
+            receiver.callback = value -> {
+                if (value == 0 && notified[0] == -1) {
+                    notified[0] = (int) java.util.Arrays.stream(calls).filter(count -> count == 1).count();
+                    level.invalidateCapabilities(pos);
+                }
+            };
+            lectern.setRemoved();
+            java.lang.ref.Reference.reachabilityFence(listeners);
+            check.accept("all capability observers finish before receiver withdrawal: " + notified[0],
+                notified[0] == calls.length && receiver.signal == 0);
+            check.accept("receiver invalidation reaches each observer exactly once more",
+                java.util.Arrays.stream(calls).allMatch(count -> count == 2));
+        } finally {
+            network.removeFromNetwork(level, receiver);
+        }
+    }
+
+    private static void failAssignment(LecternControllerBlockEntity lectern, ItemStack incoming) {
+        AcceptanceFaults.throwLecternAssignment = true;
+        try {
+            lectern.setController(incoming);
+            throw new AssertionError("expected an assignment failure after Create's program write");
+        } catch (IllegalStateException expected) {
+            if (!"lectern assignment fault".equals(expected.getMessage())) throw expected;
+        } finally {
+            AcceptanceFaults.throwLecternAssignment = false;
         }
     }
 

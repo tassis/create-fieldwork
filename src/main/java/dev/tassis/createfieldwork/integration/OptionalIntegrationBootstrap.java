@@ -1,5 +1,6 @@
 package dev.tassis.createfieldwork.integration;
 
+import dev.tassis.createfieldwork.controller.reset.ControllerReset;
 import dev.tassis.createfieldwork.platform.FieldworkChunkEvents;
 import dev.tassis.createfieldwork.platform.FieldworkCommands;
 import dev.tassis.createfieldwork.platform.IsolatorIntegrationBridge;
@@ -18,6 +19,7 @@ public final class OptionalIntegrationBootstrap {
         WorldTargetSupport.install(SableWorldTargetSupport::capture);
 
         var gameBus = NeoForge.EVENT_BUS;
+        gameBus.addListener(ControllerReset::onCrafted);
         gameBus.addListener(FieldworkChunkEvents::started);
         gameBus.addListener(FieldworkChunkEvents::loaded);
         gameBus.addListener(FieldworkChunkEvents::tick);

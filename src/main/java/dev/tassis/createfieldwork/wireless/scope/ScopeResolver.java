@@ -1,6 +1,7 @@
 package dev.tassis.createfieldwork.wireless.scope;
 
 import com.simibubi.create.content.redstone.link.IRedstoneLinkable;
+import com.simibubi.create.content.redstone.link.LinkBehaviour;
 import dev.ryanhcode.sable.Sable;
 import dev.ryanhcode.sable.api.sublevel.SubLevelContainer;
 import dev.tassis.createfieldwork.isolator.lifecycle.IsolationRuntime;
@@ -21,15 +22,21 @@ public final class ScopeResolver {
     private ScopeResolver() {}
 
     public static Scope at(ServerLevel level, BlockPos pos) {
+        if (level == null || pos == null) return Scope.PENDING;
         var craft = Sable.HELPER.getContaining(level, pos);
-        if (craft == null) return SubLevelContainer.getContainer(level).inBounds(pos) ? Scope.PENDING : Scope.WORLD;
+        if (craft == null) {
+            var container = SubLevelContainer.getContainer(level);
+            return container == null || container.inBounds(pos) ? Scope.PENDING : Scope.WORLD;
+        }
         if (craft.isRemoved()) return Scope.PENDING;
         return craft(level, IsolationRuntime.key(craft));
     }
 
     public static Scope craft(ServerLevel level, CraftKey key) {
-        if (!key.dimension().equals(level.dimension())) return Scope.PENDING;
-        var owner = SubLevelContainer.getContainer(level).getSubLevel(key.id());
+        if (level == null || key == null || !key.dimension().equals(level.dimension())) return Scope.PENDING;
+        var container = SubLevelContainer.getContainer(level);
+        if (container == null) return Scope.PENDING;
+        var owner = container.getSubLevel(key.id());
         if (owner == null || owner.isRemoved()) return Scope.PENDING;
         var state = FieldworkStateAccess.get(level.getServer());
         if (!state.membership().begun()) return Scope.PENDING;
@@ -37,9 +44,17 @@ public final class ScopeResolver {
     }
 
     public static Scope endpoint(ServerLevel level, IRedstoneLinkable endpoint) {
+        if (level == null || endpoint == null) return Scope.PENDING;
         if (endpoint instanceof ControllerEndpoint tagged)
             return FieldworkStateAccess.get(level.getServer()).controllers().scope(level, tagged);
+        // An external endpoint can lose its key while still in the old bucket.
+        // Native LinkBehaviour always constructs a fresh Couple on each read.
+        if (!(endpoint instanceof LinkBehaviour) && endpoint.getNetworkKey() == null) return Scope.PENDING;
         return at(level, endpoint.getLocation());
+    }
+
+    public static boolean located(IRedstoneLinkable a, IRedstoneLinkable b) {
+        return a != null && b != null && a.getLocation() != null && b.getLocation() != null;
     }
 
     public static boolean pair(ServerLevel level, IRedstoneLinkable a, IRedstoneLinkable b) {

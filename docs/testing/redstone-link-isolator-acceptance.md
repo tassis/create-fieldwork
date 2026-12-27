@@ -11,6 +11,296 @@ scribing-table slice and client
 Ponder teaching below. Client/GUI, multiplayer, real-explosion and complete
 lifecycle acceptance remain incomplete.
 
+### Integrated client radio and block visibility 2026-12-27
+
+`./scripts/verify-ponder-docker.sh -PponderRadioSmoke` runs a real development
+client and integrated server in a disposable creative flat world. These runs
+used Xvfb, Mesa software rendering, the default textures and an 854×480 window
+on the pinned stack. The 22-Mixin working tree corresponds to the JAR below.
+An isolated 20-Mixin comparison replaced the controller interaction and link
+publication hooks with events and a Create behaviour (comparison build SHA-256
+`936486afbb960c9fa229594305fa8612c1b5070ad713aedf219273a70bb4a3aa`).
+Both clients loaded development classes. The comparison is experimental;
+direct third-party calls to `Item.onItemUseFirst` bypass its interaction events.
+
+The fixture supplies the platform, inventory, frequencies, glue and camera.
+Client item use places the circuit components, switches receiver mode, toggles
+levers, binds the controller and operates the lectern. Assembly and controller
+input use the native packets directly. No manual block resend, renderer reset
+or wireless refresh runs during observation. The two craft and WORLD share one
+frequency pair. Checks cover public power, independent craft power, ordinary
+handheld input, smart handheld and lectern input, removing and replacing B's
+only isolator, return to public power and five further powered cycles on A.
+
+The driver independently locates each craft on both sides, compares UUIDs,
+positions, decks, components, marker block entities, ACTIVE, lever and lamp
+states, and verifies the old WORLD footprint is empty while assembled.
+Server receiver strength must agree with the lamp. Each checkpoint requires
+four consecutive matching client ticks and three matching rendered frames.
+The overhead pixel checks sample the two markers and three lamps. The two
+lectern close-ups record frames and check circuit state without pixel assertions.
+The report records transient gaps separately from eventual recovery. `matchTick`
+marks the start of the final run of matching frames, in client ticks since the
+action. The log's `gap` counts client ticks from the server reaching the expected
+state until both sides agree. Sampling includes scheduling and readback overhead.
+
+An earlier tick-only capture showed both assembled rows missing in the 20-Mixin
+client despite matching block state. A tick can reuse the previous framebuffer.
+In the first frame-by-frame comparison both variants reached all 32 checkpoints.
+Each showed one blank frame on each of seven disassemblies and recovered on the
+next render. Neither showed a blank assembly frame in that pair of runs.
+
+The final driver holds still for at least 40 client ticks after each initial
+assembly. Both variants again reached 32/32. On the 20-Mixin run, A and B
+disappeared for eight and seven consecutive frames. For A both sides agreed
+by tick 4; the row was absent from frame 3 (tick 20) through frame 10 and
+returned on frame 11 (tick 54). B returned at tick 27. The 22-Mixin run
+showed no assembly gap. On disassembly, the client data followed the server
+by 0–3 client ticks for 20 and 0–2 for 22. Each
+disassembly still had one blank frame. Sable logged two movement packets
+for a non-existent sub-level on 20 and none on 22. The clients experienced
+different host load; these timings cannot rank the builds.
+
+Running both clients concurrently on the same host reproduced the assembly
+gap on **both builds**. Each reached 32/32, with matching client and server
+data before each initial blank frame. A disappeared for five frames and B
+for seven on each build. The rows returned without interaction at ticks
+64/47 (20) and 57/42 (22) after the respective assembly actions. The five
+subsequent powered assemblies showed no gaps. All seven disassemblies on
+each build had one blank frame. Sable logged two movement errors on 20 and
+five on 22. Both integrated servers saved all dimensions.
+
+A separate control removed Fieldwork from the runtime and checked its absence
+in the mod list. It substituted gold blocks for the isolators and expected
+public power throughout. All 18 control checkpoints converged. The first two
+assemblies showed five and four consecutive blank frames respectively, after
+the craft data already matched on both sides. Both rows returned without
+further input. Each of seven disassemblies also showed a one-frame gap.
+This reproduces the symptom without Fieldwork; it does not identify a specific
+renderer or packet as the cause. The control differs in block types and routing.
+No persistent loss was observed. The owner confirmed that a brief visibility
+gap during assembly is expected and acceptable. The driver still records gaps
+and requires recovery. Hardware rendering, multiplayer and physical input through
+the assembler GUI and control keys remain untested. The ordinary integrated
+`en_us` and Create-only `zh_tw` visual checks also passed with the new driver
+installed and radio checks disabled. Mesa logged unsupported GLSL 4.60.
+
+### Controller mutations and lectern removal — 2026-12-27
+
+Docker `clean build` and a subsequent `build` passed shipping isolation and
+produced the same 0.1.0 JAR, SHA-256
+`ae965ade505d6260ae6ae4480d7e111b172dbd26efa2509739b1d309c5e5744a`.
+JUnit: 151 passed, zero failures, errors or skips. Archive inspection verified
+the license, test-driver exclusion and 22 strict Mixin classes (17 common,
+five client). The [controller audit](main-mixin-audit.md#controller-mutation-and-removal-checks-2026-12-27)
+now has ten controller classes. Their 26 injection methods include one new
+`pickSlot` return and omit the former `SmartBlockEntity.setRemoved` injection.
+
+The previous build left both Create and Simulated receivers at 15 after
+the survival pick packet selected stone from storage. A direct spectator
+change also left the Create receiver at 15. Both cases performed zero
+endpoint checks. Each now checks the one active endpoint, withdraws both
+outputs before returning and allows a fresh valid press. Direct hand clears,
+offhand slot 40 with hotbar slot 4 selected, and the ordinary spectator path
+also passed. With one endpoint, identical inventory replacement fell from
+42 checks to three. An unrelated storage write and an empty indexed
+removal each fell from one to zero. These are work counts; elapsed time
+and TPS were not measured.
+
+Three isolated runs compared lectern removal with a receiver that invalidates
+the same position on loss of power. The original Mixin let all 32 capability
+listeners finish before the receiver callback. A prototype that withdrew
+power inside a capability listener observed only six completed notifications
+in one run; listener order is unspecified. The selected Create behaviour
+observed all 32 and a second notification for each. The combined build also
+verified single attachment across repeated inputs, live invalidation,
+`clearRemoved` and removal again without a new packet, and actual chunk
+cleanup with a remote WORLD receiver. Other mods' behaviour ordering remains
+untested.
+
+Twelve production-main phases passed (832 assertions, counting the expanded
+network run once). Both persistence pairs retained their world across JVMs.
+
+| Phase | Assertions | Phase | Assertions |
+|---|---:|---|---:|
+| network | 197 | binding | 201 |
+| binding-reset | 90 | refresh | 65 |
+| controller-index | 50 | controller-work | 13 |
+| movement | 71 | lifecycle | 49 |
+| seed / reload | 21 / 22 | binding-seed / binding-reload | 28 / 25 |
+
+Integrated `en_us` and Create-only `zh_tw` visual smoke passed, including
+three integrated scene replays and disassembly visibility. Both Mesa runs
+logged unsupported GLSL 4.60. Hardware rendering and real multiplayer
+remain pending.
+
+### External input checks — 2026-12-27
+
+The Docker `clean build` passed 151 JUnit tests (zero skipped, failed or
+errored) and shipping isolation. A subsequent `build` after the reload
+fixture change produced the same 0.1.0 JAR, SHA-256
+`b15ca68257c5bc80333dbd68c32313752c765477ed3c20ece38de7f91d722ec9`.
+Archive checks confirmed the license, both strict Mixin configurations
+(18 common, five client) and exclusion of both test drivers. The
+[audited hooks](main-mixin-audit.md#external-input-checks-2026-12-27)
+retain their existing injection points.
+
+Before the fixes, isolated probes reproduced these null dereferences:
+
+- Removing the Sable container temporarily during a server query reached
+  `inBounds` on null. The fixture restores the original field in `finally`;
+  it simulates a missing handle without claiming a normal unload clears it.
+- An external link that lost its position reached Sable's projection with
+  a null vector. A manual controller position update with null followed by
+  a real press failed copying the previous position. A null frequency also
+  failed during construction of the immutable refresh selection.
+- The registered two-argument menu factory passed a null buffer to
+  `ScribingTableMenu`. The regression covers absent data, a seven-byte
+  position and a complete position.
+- An undeployed offhand schematic with a filename and no bounds reached
+  `DeployTool.updateSelection` with null bounds. This required the actual
+  `CreateClient.SCHEMATIC_HANDLER`; a separate handler only demonstrated
+  incorrect activation.
+
+After the fixes, 21 production-main phases passed (1,688 assertions):
+
+| Phase | Assertions | Phase | Assertions |
+|---|---:|---|---:|
+| network | 188 | refresh | 65 |
+| movement | 71 | lifecycle | 49 |
+| split | 100 | packed | 45 |
+| schematic | 374 | s0 | 12 |
+| revalidate | 20 | transitions | 52 |
+| retry | 17 | binding | 181 |
+| binding-reset | 90 | controller-index | 50 |
+| controller-work | 13 | seed / reload | 21 / 22 |
+| binding-seed / binding-reload | 28 / 25 | scribing / scribing-reload | 240 / 25 |
+
+Missing container, position, frequency and schedule data checks cover
+denial, HIGH/LOW deferral and recovery on a valid update. Each persistence
+pair retained the seed world across separate JVMs. The original reload
+fixture twice reached its 40-server-tick deadline with print progress at
+10 and 19. The fixture now checks native chunk ticking eligibility after
+each server tick, allowing up to 200 startup ticks and requiring progress
+on the next tick once ready. Two fresh pairs waited 16 and 22 ticks and
+then completed the remaining 11 consecutive active ticks with one book
+consumed. Production job timing is unchanged. The table counts one pair.
+
+Create-only `zh_tw` and integrated `en_us` Xvfb/Mesa runs passed missing
+bounds in both hands (deployed and undeployed), valid hand priority and
+fallback, cooldown clearing, mask invalidation and the Print-only menu.
+The integrated run also passed three scene replays and disassembly
+visibility. Both logged unsupported GLSL 4.60. Sable again logged a movement
+packet for an absent sub-level during disassembly. No null or index
+exceptions appeared in the passing phase or client logs.
+
+These checks cover Fieldwork's handling of the specified inputs. A provider
+that throws from a getter, changes its answer during a projection or fails
+before a Fieldwork hook runs remains outside the evidence. Hardware rendering
+and real multiplayer were not exercised.
+
+### Mixin reduction — 2026-12-27
+
+The pinned Docker `clean build` passed 150 JUnit tests with no failures,
+errors or skips. Shipping isolation passed. The default 0.1.0 JAR SHA-256
+is `f47914c64384c0dfdc94bd3342146b33ea9d1d34d3b27c38992e089c340c99ed`.
+Both strict configurations in the JAR match source: 18 common and five
+client entries. The old result-slot Mixin and handler accessor are absent.
+See the [omission and replacement evidence](main-mixin-audit.md#removal-tests-and-replacements-2026-12-27).
+
+Twelve production-main phases passed (1,087 assertions): binding-reset 90,
+binding 181, controller-index 50, controller-work 13, packed 45, network 167,
+schematic 374, movement 71, seed/reload 21/22 and binding-seed/binding-reload
+28/25. Each pair used separate JVMs and kept its seed world.
+
+- The native 2×2 and 3×3 menus now exercise pickup, quick move, hotbar swap
+  and throw. The throw path inspects the dropped item itself. Each managed
+  extraction consumes one input, revokes the old ID and preserves the name
+  and channels. Closing a preview leaves the ID valid. An injected revocation
+  failure leaves a single pending shift-take result that can be retried.
+- The attached transmitter test confirms LOW initially, defers it between
+  the data read and registration, then confirms it for the unpowered link.
+- Both Xvfb/Mesa clients (Create-only `zh_tw` and integrated `en_us`) checked
+  actual handler selection and cooldown clearing. A one-block template hid
+  matching stone and restored the ghost mask entry to visible on the next
+  comparison tick after substitution with dirt. This checks mask state,
+  not rendered pixels. Both checked the Print-only table. The integrated
+  run also passed three Ponder replays and disassembly visibility.
+
+Mesa reported unsupported GLSL 4.60 at startup. The first Create-only run
+logged two `ClosedChannelException` messages after reporting success and
+starting shutdown. A separate rerun passed without those exceptions.
+Third-party crafting menus and listener ordering, hardware shaders and
+real multiplayer remain outside these checks.
+
+### Lectern removal and assignment — 2026-12-27
+
+The preceding compatibility candidate failed two new `network` checks.
+Calling `setRemoved()` on a private lectern caused a lookup to create a
+replacement at the same position. In a separate run with that assertion
+omitted, `LevelChunk.clearAllBlockEntities()` returned with a WORLD receiver
+in another chunk still powered at 15. Both tests used real controller input.
+The second test invokes the native cleanup loop in an otherwise empty
+fixture chunk; it does not wait for a player to unload the chunk by distance.
+
+With the hook on Create's `SmartBlockEntity` and a non-creating identity check, the
+private lectern had no replacement and the WORLD receiver fell from 15 to
+0 before cleanup returned. A missing player with a live WORLD lectern
+still retained power until Create stopped use. An injected failure after
+the native program write preserved that write for a plain assignment.
+An incoming pending reset without a device ID protected the old program,
+and the managed assignment test retained the previous ID and channels.
+
+The pinned Docker `clean build` passed 150 JUnit tests and shipping isolation.
+Default 0.1.0 JAR SHA-256:
+`ab00e6d903d95d5554b11e277e7980475c9102742a211b70df245133d718eef1`.
+Production-main phases passed: network 167, binding 181, binding-reset 52,
+movement 71, controller-index 50, lifecycle 49 and independent-JVM
+binding-seed/binding-reload 28/25. The integrated English visual driver
+passed hand selection, three Ponder replays, the Print-only screen and
+post-disassembly visibility. Mesa llvmpipe reported unsupported GLSL 4.60
+at startup; Sable logged three movement packets for a non-existent sub-level
+during disassembly. These checks do not cover hardware shaders or multiplayer.
+
+### Mixin compatibility and controller retries — 2026-12-27
+
+The original `controller-index` diagnostic used two server players. After an
+injected refresh failure on A's frequency, a second fault escaped through B's
+`Inventory.setChanged()` even though B had no controller. The permanent
+regression checks that B neither runs nor consumes A's retry, including when
+B has a separate frequency to refresh. It also injects a repeat failure at
+server post-tick and checks recovery without a new input. This reproduces
+fault propagation under injection; it does not establish its frequency in play.
+
+`binding` checks the actual receiver after a committed inventory change and a
+failed pre-transfer withdrawal. It exercises both drop packets, hand swap,
+hotbar selection and direct equipment replacement. `controller-index` compares
+radio identities across a failed manual insertion. `network` checks that a
+custom endpoint remains registered when another receiver throws after
+insertion. Train checks interrupt the prepared query, change the frequency
+during a source read and nest a cached LOW inside HIGH.
+
+The pinned Docker `clean build` passed 150 JUnit tests and shipping isolation.
+Default 0.1.0 JAR SHA-256:
+`f31e5245b883f7ce06f4708702b12bb2dfa1cc0a689fb9f4ded738563fa3e505`.
+Thirteen production-main phases passed: network 160, controller-index 50,
+controller-work 13, binding 181, binding-reset 52, packed 41, schematic 374,
+movement 71, refresh 65, seed/reload 21/22 and binding-seed/binding-reload
+28/25. Each reload used a separate JVM and retained its seed world.
+The managed receiver read 0 after a retried inventory withdrawal and 15
+after a failed pre-transfer withdrawal restored the session.
+
+The Xvfb/Mesa visual driver passed in Create-only `zh_tw` (one screenshot)
+and integrated `en_us` (21 screenshots, three Ponder scenes replayed). Both
+ran `SchematicHandler.tick()` with two same-name stacks and verified main
+hand, offhand slot 40, main hand again and deactivation with empty hands.
+Both checked the Print-only table. During the integrated run Sable logged
+one movement packet for a non-existent sub-level. The client and server
+both observed the two inactive isolators after disassembly. This check
+does not establish packet ordering, live multiplayer behavior or interactive
+schematic deployment and rendering. The 854×480 table captures crop the
+outer edges of the interface, so they do not establish full layout fit.
+
 ### Interrupted allocation — 2026-12-27
 
 Fieldwork leaves allocation cleanup to Sable. This supersedes the historical

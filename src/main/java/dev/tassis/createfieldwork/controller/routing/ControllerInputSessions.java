@@ -4,6 +4,7 @@ import com.mojang.logging.LogUtils;
 import com.simibubi.create.AllDataComponents;
 import com.simibubi.create.Create;
 import com.simibubi.create.content.redstone.link.IRedstoneLinkable;
+import com.simibubi.create.content.redstone.link.controller.LecternControllerBlockEntity;
 import com.simibubi.create.content.redstone.link.controller.LinkedControllerServerHandler;
 import dev.tassis.createfieldwork.isolator.binding.ControllerDevice;
 import dev.tassis.createfieldwork.platform.FieldworkServerState;
@@ -51,12 +52,16 @@ final class ControllerInputSessions {
                 hand = InteractionHand.OFF_HAND;
             }
         }
+        var captured = lectern == null ? null : level.getBlockEntity(lectern);
+        if (captured instanceof LecternControllerBlockEntity controllerLectern) {
+            LecternRemovalBehaviour.observe(controllerLectern);
+        }
         current = new ControllerSources.Source(
             actor.getUUID(),
             state.playerSessions().bind(actor),
             level.dimension(),
             lectern == null ? null : lectern.immutable(),
-            new WeakReference<>(lectern == null ? null : level.getBlockEntity(lectern)),
+            new WeakReference<>(captured),
             device,
             device == null ? 0 : state.bindings().revision(device),
             program,
@@ -79,7 +84,7 @@ final class ControllerInputSessions {
             return new ControllerSources.PlayerTransition(actor, false);
         }
         try {
-            sources.reconcilePlayer(actor.getUUID());
+            sources.withdrawPlayer(actor.getUUID());
         } catch (RuntimeException | Error error) {
             state.playerSessions().resume(actor);
             try {
@@ -200,7 +205,7 @@ final class ControllerInputSessions {
                 }
             }
         }
-        sources.reconcilePlayer(actor.getUUID());
+        sources.withdrawPlayer(actor.getUUID());
     }
 
     void playerRemoved(ServerPlayer actor) {

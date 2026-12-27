@@ -252,6 +252,8 @@ public final class WirelessRefresh {
 
     public static boolean involved(ServerLevel level, BlockPos pos, Set<CraftKey> crafts,
                                    Set<MarkerPosition> positions) {
+        // A temporarily unlocated endpoint cannot be excluded from withdrawal.
+        if (pos == null) return true;
         if (positions.contains(new MarkerPosition(level.dimension(), pos))) {
             return true;
         }

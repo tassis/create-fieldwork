@@ -129,6 +129,7 @@ Ponder stories. Scenes are client presentation, separate from server authority.
 
 ```sh
 python3 scripts/generate-ponder-schematics.py --check
+./scripts/verify-ponder-docker.sh -PponderRadioSmoke
 ./scripts/verify-ponder-docker.sh -PponderVisualSmoke
 ./scripts/verify-ponder-docker.sh -PponderCreateOnly -PponderVisualSmoke -PponderLanguage=zh_tw
 ```
@@ -140,6 +141,10 @@ before running and preserves host UID/GID and project caches. It does not instal
 display packages. Ordinary `runClient` and the shipping JAR exclude the
 `src/tools/ponder-smoke/` driver. Client reports/screenshots are scratch evidence;
 keep conclusions and exact artifact identity in the production acceptance record.
+`-PponderRadioSmoke` needs the full integration. It checks two assembled circuits
+and a WORLD circuit in a fresh creative world. Inspect `radioFrames` in the
+report and the `radio/` screenshots for temporary gaps even when the final
+states pass. See the [client evidence](docs/testing/redstone-link-isolator-acceptance.md#integrated-client-radio-and-block-visibility-2026-12-27).
 
 ## Source layout
 

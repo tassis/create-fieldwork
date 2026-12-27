@@ -1,5 +1,7 @@
 package dev.tassis.createfieldwork.mixin.controller.session;
 
+import com.llamalad7.mixinextras.injector.wrapmethod.WrapMethod;
+import com.llamalad7.mixinextras.injector.wrapoperation.Operation;
 import dev.tassis.createfieldwork.platform.FieldworkStateAccess;
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.world.entity.player.Inventory;
@@ -17,17 +19,35 @@ import org.spongepowered.asm.mixin.injection.callback.CallbackInfoReturnable;
 public abstract class PlayerInventoryMixin {
     @Shadow public Player player;
 
-    @Inject(method = "setItem", at = @At("RETURN"), require = 1, allow = 1)
-    private void fieldwork$set(int slot, ItemStack stack, CallbackInfo ci) { fieldwork$changed(); }
+    // Vanilla rewrites the slot argument to a compartment-local index. Keep
+    // the original index so offhand slot 40 cannot be mistaken for hotbar 0.
+    @WrapMethod(method = "setItem(ILnet/minecraft/world/item/ItemStack;)V")
+    private void fieldwork$set(int slot, ItemStack stack, Operation<Void> upstream) {
+        upstream.call(slot, stack);
+        if (slot == ((Inventory) (Object) this).selected || slot == Inventory.SLOT_OFFHAND) {
+            fieldwork$changed();
+        }
+    }
+
+    @Inject(method = "pickSlot(I)V", at = @At("RETURN"), require = 1, allow = 1)
+    private void fieldwork$picked(int slot, CallbackInfo ci) {
+        fieldwork$changed();
+    }
 
     @Inject(method = "removeItem(II)Lnet/minecraft/world/item/ItemStack;", at = @At("RETURN"), require = 1, allow = 1)
-    private void fieldwork$remove(int slot, int count, CallbackInfoReturnable<ItemStack> cir) { fieldwork$changed(); }
+    private void fieldwork$remove(int slot, int count, CallbackInfoReturnable<ItemStack> cir) {
+        var removed = cir.getReturnValue();
+        if (removed == null || !removed.isEmpty()) fieldwork$changed();
+    }
 
     @Inject(method = "removeItem(Lnet/minecraft/world/item/ItemStack;)V", at = @At("RETURN"), require = 1, allow = 1)
     private void fieldwork$removeStack(ItemStack stack, CallbackInfo ci) { fieldwork$changed(); }
 
     @Inject(method = "removeItemNoUpdate(I)Lnet/minecraft/world/item/ItemStack;", at = @At("RETURN"), require = 2, allow = 2)
-    private void fieldwork$removeNoUpdate(int slot, CallbackInfoReturnable<ItemStack> cir) { fieldwork$changed(); }
+    private void fieldwork$removeNoUpdate(int slot, CallbackInfoReturnable<ItemStack> cir) {
+        var removed = cir.getReturnValue();
+        if (removed == null || !removed.isEmpty()) fieldwork$changed();
+    }
 
     @Inject(method = "dropAll", at = @At("RETURN"), require = 1, allow = 1)
     private void fieldwork$dropAll(CallbackInfo ci) { fieldwork$changed(); }
@@ -42,7 +62,9 @@ public abstract class PlayerInventoryMixin {
     private void fieldwork$setChanged(CallbackInfo ci) { fieldwork$changed(); }
 
     private void fieldwork$changed() {
-        if (!(player instanceof ServerPlayer serverPlayer) || !serverPlayer.server.isSameThread()) return;
+        if (!(player instanceof ServerPlayer serverPlayer) || !serverPlayer.server.isSameThread()) {
+            return;
+        }
         FieldworkStateAccess.get(serverPlayer.server).controllers().reconcilePlayer(serverPlayer.getUUID());
     }
 }

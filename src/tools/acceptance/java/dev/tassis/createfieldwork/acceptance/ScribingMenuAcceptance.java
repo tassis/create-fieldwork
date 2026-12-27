@@ -1,11 +1,17 @@
 package dev.tassis.createfieldwork.acceptance;
 
+import dev.tassis.createfieldwork.platform.registry.FieldworkContent;
 import dev.tassis.createfieldwork.schematic.table.ScribingTableLayout;
 import dev.tassis.createfieldwork.schematic.table.ScribingTableMenu;
+import io.netty.buffer.Unpooled;
+import net.minecraft.core.BlockPos;
+import net.minecraft.network.RegistryFriendlyByteBuf;
 import net.minecraft.network.protocol.game.ServerboundContainerClickPacket;
+import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.world.inventory.ClickType;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.item.Items;
+import net.neoforged.neoforge.network.connection.ConnectionType;
 
 import java.util.function.BiConsumer;
 
@@ -15,6 +21,7 @@ final class ScribingMenuAcceptance {
         var table = fixtures.table(ScribingFixtures.TABLE.north(24));
         var actor = fixtures.actor(table.getBlockPos());
         var menu = fixtures.menu(table, actor);
+        clientFactory(actor, table.getBlockPos(), check);
         for (int index = 0; index < 39; index++) {
             var point = index < 3 ? ScribingTableLayout.tableSlot(index) : ScribingTableLayout.playerSlot(index - 3);
             var slot = menu.getSlot(index);
@@ -46,7 +53,29 @@ final class ScribingMenuAcceptance {
                 .mapToInt(ItemStack::getCount).sum() == 1);
     }
 
-    static void quickMove(net.minecraft.server.level.ServerPlayer actor, ScribingTableMenu menu, int slot) {
+    private static void clientFactory(ServerPlayer actor, BlockPos pos, BiConsumer<String, Boolean> check) {
+        var type = FieldworkContent.SCRIBING_TABLE_MENU.get();
+        var inventory = actor.getInventory();
+        var absent = type.create(18, inventory);
+        check.accept("menu factory without extra data creates only a client view",
+            absent.table() == null && absent.position().equals(BlockPos.ZERO)
+                && !absent.clickMenuButton(actor, ScribingTableMenu.PRINT));
+        var data = new RegistryFriendlyByteBuf(Unpooled.buffer(), actor.registryAccess(), ConnectionType.OTHER);
+        try {
+            data.writeBlockPos(pos);
+            data.writerIndex(Long.BYTES - 1);
+            var incomplete = type.create(19, inventory, data);
+            check.accept("short menu position is ignored without a partial read",
+                incomplete.position().equals(BlockPos.ZERO) && data.readerIndex() == 0);
+            data.writerIndex(Long.BYTES);
+            var complete = type.create(20, inventory, data);
+            check.accept("complete menu position round trips", complete.position().equals(pos) && !data.isReadable());
+        } finally {
+            data.release();
+        }
+    }
+
+    static void quickMove(ServerPlayer actor, ScribingTableMenu menu, int slot) {
         actor.connection.handleContainerClick(new ServerboundContainerClickPacket(menu.containerId, menu.getStateId(), slot, 0,
             ClickType.QUICK_MOVE, ItemStack.EMPTY, new it.unimi.dsi.fastutil.ints.Int2ObjectOpenHashMap<>()));
     }

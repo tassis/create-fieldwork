@@ -132,6 +132,11 @@ unknown buttons, spectators, a stale/different active menu, and an invalid/dista
 table. The client only presents synchronized slots/data; it sends no material
 totals, file contents or trusted craft identities.
 
+The client menu factory accepts calls without extra data. Read the optional
+packed position only when all eight bytes are present. Otherwise the client
+view uses `BlockPos.ZERO` as a placeholder. It never resolves a block entity
+from that position. Printing still requires the server menu's live table.
+
 The job captures both exact input stacks and the fixed policy at start and
 revalidates them plus empty output on each active tick. Normal inventory
 changes cancel without consumption; an identical notification does not. The live

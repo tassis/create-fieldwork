@@ -2,6 +2,7 @@ package dev.tassis.createfieldwork.controller.routing;
 
 import com.simibubi.create.AllDataComponents;
 import com.simibubi.create.AllItems;
+import com.simibubi.create.content.redstone.link.IRedstoneLinkable;
 import com.simibubi.create.content.redstone.link.controller.LecternControllerBlockEntity;
 import dev.tassis.createfieldwork.controller.reset.ControllerReset;
 import dev.tassis.createfieldwork.isolator.binding.ControllerDevice;
@@ -40,7 +41,7 @@ final class ControllerSourceValidation {
 
     Scope scope(ServerLevel level, ControllerEndpoint endpoint) {
         var source = endpoint.fieldwork$source();
-        if (source == null) {
+        if (source == null || endpoint instanceof IRedstoneLinkable link && link.getLocation() == null) {
             return Scope.PENDING;
         }
 
@@ -54,11 +55,17 @@ final class ControllerSourceValidation {
         boolean restricted = managed || (!ordinaryHand && historyRestricted);
         var actor = state.playerSessions().actor(source.player(), source.session());
 
-        if (source.lectern() != null
-            && level.getBlockEntity(source.lectern()) instanceof LecternControllerBlockEntity lectern
-            && lectern == source.lecternEntity().get()
-            && (lectern.isRemoved() || !lectern.hasUser())) {
-            return Scope.PENDING;
+        LecternControllerBlockEntity lectern = null;
+        if (source.lectern() != null) {
+            // Level.getBlockEntity can replace a removed BE while the chunk is
+            // iterating its map. Only the original, still-loaded instance counts.
+            var pos = source.lectern();
+            if (!(source.lecternEntity().get() instanceof LecternControllerBlockEntity captured)
+                || captured.isRemoved() || !captured.hasUser() || captured.getLevel() != level
+                || !level.hasChunkAt(pos) || level.getChunkAt(pos).getBlockEntities().get(pos) != captured) {
+                return Scope.PENDING;
+            }
+            lectern = captured;
         }
 
         boolean valid = actor != null
@@ -73,79 +80,34 @@ final class ControllerSourceValidation {
             return restricted ? Scope.PENDING : Scope.WORLD;
         }
 
-        if (pendingReset(level, actor, source)) {
-            return Scope.PENDING;
-        }
-
-        if (!managed && becameManaged(level, actor, source)) {
-            return Scope.PENDING;
-        }
-
-        if (managed) {
-            return managedScope(level, actor, source);
-        }
-
-        if (ordinaryHand) {
-            return Scope.WORLD;
-        }
-
-        var block = level.getBlockEntity(source.lectern());
-        if (!(block instanceof LecternControllerBlockEntity lectern)
-            || block != source.lecternEntity().get()) {
-            return restricted ? Scope.PENDING : Scope.WORLD;
-        }
-
-        // A known native stop is authoritative. Invalid actor compatibility above
-        // remains WORLD-only until Create's native timeout.
-        if (block.isRemoved() || !lectern.isUsedBy(actor)) {
-            return Scope.PENDING;
-        }
-        return ScopeResolver.at(level, source.lectern());
-    }
-
-    private static boolean pendingReset(ServerLevel level, net.minecraft.server.level.ServerPlayer actor,
-                                        ControllerSources.Source source) {
-        if (source.lectern() == null) {
-            var selected = source.hand() == null ? ItemStack.EMPTY : actor.getItemInHand(source.hand());
-            return ControllerReset.pending(selected);
-        }
-        return level.getBlockEntity(source.lectern()) instanceof LecternControllerBlockEntity lectern
-            && ControllerReset.pending(lectern.getController());
-    }
-
-    private static boolean becameManaged(ServerLevel level, net.minecraft.server.level.ServerPlayer actor,
-                                         ControllerSources.Source source) {
-        if (source.lectern() == null) {
-            var selected = source.hand() == null ? ItemStack.EMPTY : actor.getItemInHand(source.hand());
-            return ControllerDevice.read(selected) != null;
-        }
-        return level.getBlockEntity(source.lectern()) instanceof LecternControllerBlockEntity lectern
-            && ControllerDevice.read(lectern.getController()) != null;
-    }
-
-    private Scope managedScope(ServerLevel level, net.minecraft.server.level.ServerPlayer actor,
-                               ControllerSources.Source source) {
-        if (actor.isSpectator()) {
+        if (lectern != null && !lectern.isUsedBy(actor)) {
             return Scope.PENDING;
         }
 
         ItemStack actual;
-        if (source.lectern() == null) {
-            if (source.hand() == null
-                || source.hand() == InteractionHand.OFF_HAND
-                && actor.getMainHandItem().is(AllItems.LINKED_CONTROLLER.get())) {
-                return Scope.PENDING;
-            }
-            actual = actor.getItemInHand(source.hand());
-        } else {
-            var entity = level.getBlockEntity(source.lectern());
-            if (!(entity instanceof LecternControllerBlockEntity lectern)
-                || entity != source.lecternEntity().get()
-                || entity.isRemoved()
-                || !lectern.isUsedBy(actor)) {
-                return Scope.PENDING;
-            }
+        if (lectern != null) {
             actual = lectern.getController();
+        } else {
+            actual = source.hand() == null ? ItemStack.EMPTY : actor.getItemInHand(source.hand());
+        }
+        if (actual == null || ControllerReset.pending(actual) || (!managed && ControllerDevice.read(actual) != null)) {
+            return Scope.PENDING;
+        }
+        if (managed) {
+            return managedScope(level, actor, source, actual);
+        }
+        return ordinaryHand ? Scope.WORLD : ScopeResolver.at(level, source.lectern());
+    }
+
+    private Scope managedScope(ServerLevel level, net.minecraft.server.level.ServerPlayer actor,
+                               ControllerSources.Source source, ItemStack actual) {
+        if (actor.isSpectator()) {
+            return Scope.PENDING;
+        }
+
+        if (source.lectern() == null && source.hand() == InteractionHand.OFF_HAND
+            && actor.getMainHandItem().is(AllItems.LINKED_CONTROLLER.get())) {
+            return Scope.PENDING;
         }
 
         boolean sameDevice = source.device().equals(ControllerDevice.read(actual));

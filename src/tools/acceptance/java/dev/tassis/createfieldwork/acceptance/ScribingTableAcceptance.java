@@ -10,11 +10,13 @@ import dev.tassis.createfieldwork.schematic.table.ScribingTableBlockEntity;
 import dev.tassis.createfieldwork.schematic.table.ScribingTableMenu;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.component.DataComponents;
+import net.minecraft.server.level.FullChunkStatus;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.world.entity.item.ItemEntity;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.item.Items;
+import net.minecraft.world.level.ChunkPos;
 import net.minecraft.world.level.GameType;
 import net.minecraft.world.level.block.Blocks;
 import net.minecraft.world.level.block.Mirror;
@@ -38,6 +40,8 @@ final class ScribingTableAcceptance {
     private final boolean reload;
     private ItemStack blueprintBefore;
     private ScribingTableBlockEntity resuming;
+    private int waitingForChunk;
+    private boolean readyLastTick;
     private int lastProgress;
     static final BlockPos PERSISTING = ScribingFixtures.TABLE.west(24);
 
@@ -298,14 +302,29 @@ final class ScribingTableAcceptance {
     }
 
     private boolean reloadTick(int tick) {
-        if (resumeTick >= 0) {
+        if (resuming != null) {
             if (resuming.isPrinting()) {
                 int progress = resuming.progressTicks();
-                if (progress < lastProgress || progress > lastProgress + 1 || progress > 20
-                    || resuming.getItem(1).getCount() != 2 || !resuming.getItem(2).isEmpty() || tick >= resumeTick) {
-                    throw new AssertionError("reloaded ticker/progress/input invariant: " + progress);
+                if (resuming.getItem(1).getCount() != 2 || !resuming.getItem(2).isEmpty()) {
+                    throw new AssertionError("reloaded job consumed inputs at " + progress);
                 }
-                if (progress > lastProgress) check.accept("reloaded active tick has no preconsumption " + progress, true);
+                // A forced chunk can expose its saved BE before native ticking starts.
+                // Once the first active tick arrives, require every remaining tick.
+                // This observation is post-tick; eligibility can change after
+                // the block entity loop. Require progress on the following tick.
+                if (lastProgress == 10 && progress == 10 && !readyLastTick) {
+                    readyLastTick = readyToTick();
+                    if (++waitingForChunk > 200) throw new AssertionError("reloaded chunk never became tickable");
+                    return false;
+                }
+                if (progress != lastProgress + 1 || progress > 20) {
+                    throw new AssertionError("reloaded progress " + lastProgress + " -> " + progress + " at tick " + tick);
+                }
+                if (lastProgress == 10) {
+                    check.accept("reloaded chunk startup wait: " + waitingForChunk + " ticks",
+                        level.getBlockEntity(PERSISTING) == resuming);
+                }
+                check.accept("reloaded active tick has no preconsumption " + progress, true);
                 lastProgress = progress;
                 return false;
             }
@@ -339,12 +358,17 @@ final class ScribingTableAcceptance {
             && resuming.getItem(2).isEmpty());
         fixtures.pin(PERSISTING);
         fixtures.pin(ScribingFixtures.ANCHOR);
-        var resumedMenu = fixtures.menu(resuming, fixtures.actor(PERSISTING));
+        fixtures.menu(resuming, fixtures.actor(PERSISTING));
         var running = resuming.saveWithFullMetadata(level.registryAccess()).getCompound("ScribingJob");
         check.accept("in-flight fixed default policy survives reload", running.getInt("Mode") == 2 && !running.getBoolean("ReplaceEntities"));
-        resumeTick = tick + 40;
         lastProgress = 10;
         return false;
+    }
+
+    private boolean readyToTick() {
+        return level.shouldTickBlocksAt(PERSISTING)
+            && level.getChunkAt(PERSISTING).getFullStatus().isOrAfter(FullChunkStatus.BLOCK_TICKING)
+            && level.areEntitiesLoaded(ChunkPos.asLong(PERSISTING));
     }
 
     private static java.util.List<ClipboardEntry> entries(ItemStack clipboard) {

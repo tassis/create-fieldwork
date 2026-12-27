@@ -15,6 +15,7 @@ import net.minecraft.server.level.ServerLevel;
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.server.network.CommonListenerCookie;
 import net.minecraft.server.network.ServerGamePacketListenerImpl;
+import net.minecraft.world.entity.item.ItemEntity;
 import net.minecraft.world.inventory.AbstractContainerMenu;
 import net.minecraft.world.inventory.ClickType;
 import net.minecraft.world.inventory.ContainerLevelAccess;
@@ -44,7 +45,8 @@ final class ControllerResetAcceptance {
         actor.setPos(513.5, 120, 32.5); level.addNewPlayer(actor);
         var ledger = FieldworkStateAccess.get(level.getServer()).bindingRevocations();
         try {
-            for (int width : new int[]{2, 3}) for (var click : new ClickType[]{ClickType.PICKUP, ClickType.QUICK_MOVE}) for (boolean managed : new boolean[]{false, true}) {
+            var clicks = List.of(ClickType.PICKUP, ClickType.QUICK_MOVE, ClickType.SWAP, ClickType.THROW);
+            for (int width : new int[]{2, 3}) for (var click : clicks) for (boolean managed : new boolean[]{false, true}) {
                 actor.closeContainer(); actor.getInventory().clearContent();
                 AbstractContainerMenu menu = width == 2 ? actor.inventoryMenu : new CraftingMenu(5, actor.getInventory(), ContainerLevelAccess.create(level, table));
                 actor.containerMenu = menu;
@@ -73,6 +75,14 @@ final class ControllerResetAcceptance {
                 for (int i = 0; i < actor.getInventory().getContainerSize(); i++) {
                     var found = actor.getInventory().getItem(i);
                     if (found.is(AllItems.LINKED_CONTROLLER.get())) { result = found; resultCount += found.getCount(); }
+                }
+                if (click == ClickType.THROW) {
+                    var drops = level.getEntitiesOfClass(ItemEntity.class, actor.getBoundingBox().inflate(3)).stream()
+                        .filter(drop -> drop.getItem().is(AllItems.LINKED_CONTROLLER.get())).toList();
+                    check.accept(label + " drops exactly one controller entity", drops.size() == 1);
+                    result = drops.getFirst().getItem();
+                    resultCount += result.getCount();
+                    drops.getFirst().discard();
                 }
                 check.accept(label + " consumes exactly one ingredient and produces exactly one result", grid.isEmpty() && resultCount == 1);
                 check.accept(label + " real extracted output has no binding or pending marker and keeps channels", !result.isEmpty() && ControllerDevice.read(result) == null && !ControllerReset.pending(result) &&

@@ -2,7 +2,6 @@ package dev.tassis.createfieldwork.schematic.client;
 
 import com.mojang.blaze3d.vertex.VertexConsumer;
 import com.simibubi.create.content.schematics.client.SchematicHandler;
-import dev.tassis.createfieldwork.mixin.schematic.client.SchematicHandlerAccessor;
 import dev.tassis.createfieldwork.schematic.input.BlueprintSelection;
 import net.createmod.catnip.render.SuperRenderTypeBuffer;
 import net.minecraft.client.Minecraft;
@@ -20,7 +19,7 @@ public final class OffhandProjectionBuffer implements SuperRenderTypeBuffer {
     }
     public static boolean activeOffhand(SchematicHandler handler) {
         var player = Minecraft.getInstance().player;
-        if (player == null || !handler.isActive() || ((SchematicHandlerAccessor) handler).fieldwork$slot() != BlueprintSelection.OFFHAND_SLOT)
+        if (player == null || !handler.isActive() || ((SchematicHandlerAccess) handler).fieldwork$slot() != BlueprintSelection.OFFHAND_SLOT)
             return false;
         var selected = BlueprintSelection.select(player);
         return selected != null && selected.slot() == BlueprintSelection.OFFHAND_SLOT && selected.stack() == handler.getActiveSchematicItem();

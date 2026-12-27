@@ -45,6 +45,7 @@ final class PackedAcceptance {
         int age = (tick - 20) % 6;
         var state = FieldworkStateAccess.get(level.getServer());
         var queried = Couple.create(Frequency.of(new ItemStack(Items.DIAMOND)), Frequency.of(new ItemStack(Items.EMERALD)));
+        if (tick == 20) checkAttachedRead(queried);
         if (age == 0) {
             var origin = new BlockPos(64 * ((tick - 20) / 6), 120, 0);
             level.setChunkForced(origin.getX() >> 4, 0, true);
@@ -84,6 +85,30 @@ final class PackedAcceptance {
             SubLevelContainer.getContainer(level).removeSubLevel(loaded, SubLevelRemovalReason.REMOVED);
         }
         return tick == 37;
+    }
+
+    // Chunk-load indexing cannot see data read into a newly placed, attached link.
+    private void checkAttachedRead(Couple<Frequency> queried) {
+        var pos = new BlockPos(0, 120, 9);
+        level.setBlock(pos.below(), Blocks.STONE.defaultBlockState(), 3);
+        level.setBlock(pos, AllBlocks.REDSTONE_LINK.getDefaultState().setValue(RedstoneLinkBlock.FACING, Direction.UP), 3);
+        try {
+            var link = (RedstoneLinkBlockEntity) level.getBlockEntity(pos);
+            var tag = link.saveWithFullMetadata(level.registryAccess());
+            tag.put("FrequencyFirst", new ItemStack(Items.DIAMOND).save(level.registryAccess()));
+            tag.put("FrequencyLast", new ItemStack(Items.EMERALD).save(level.registryAccess()));
+            var low = condition(true);
+            var stamp = new CompoundTag();
+            check.accept("LOW initially sees no public power", low.tickCompletion(level, null, new CompoundTag()));
+            link.loadWithComponents(tag, level.registryAccess());
+            check.accept("attached read sets the queried frequency", link.getBehaviour(LinkBehaviour.TYPE).getNetworkKey().equals(queried));
+            check.accept("LOW waits after attached read until registration", !low.tickCompletion(level, null, stamp));
+            link.tick();
+            check.accept("unpowered registration confirms LOW", low.tickCompletion(level, null, stamp));
+        } finally {
+            level.removeBlock(pos, false);
+            level.removeBlock(pos.below(), false);
+        }
     }
 
     private void load(boolean isolated, BlockPos origin) {

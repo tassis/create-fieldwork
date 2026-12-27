@@ -10,8 +10,6 @@ public interface ControllerEndpoint {
     void fieldwork$source(ControllerSources.Source source);
     Scope fieldwork$published();
     void fieldwork$published(Scope scope);
-    boolean fieldwork$restricted();
-    void fieldwork$restricted(boolean value);
     CraftKey fieldwork$lastPrivate();
     void fieldwork$lastPrivate(CraftKey key);
     RefreshScope fieldwork$publishedNetwork();

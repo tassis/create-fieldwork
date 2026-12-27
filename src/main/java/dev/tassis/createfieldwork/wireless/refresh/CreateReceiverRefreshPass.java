@@ -48,10 +48,14 @@ final class CreateReceiverRefreshPass {
             }
             if (endpoint.isListening()) {
                 var key = endpoint.getNetworkKey();
-                boolean selected = selection.includes(key)
+                if (key == null) {
+                    // Updating by a missing key would create a new null-key bucket.
+                    if (selection.unrestrictedUnknown() || selection.acceptsUnknown(ScopeResolver.endpoint(level, endpoint))) {
+                        endpoint.setReceivedStrength(0);
+                    }
+                } else if (selection.includes(key)
                     && (!selection.filtered(key)
-                    || selection.accepts(key, ScopeResolver.endpoint(level, endpoint)));
-                if (selected) {
+                    || selection.accepts(key, ScopeResolver.endpoint(level, endpoint)))) {
                     owner.invoke(
                         endpoint,
                         () -> Create.REDSTONE_LINK_NETWORK_HANDLER.updateNetworkOf(level, endpoint)

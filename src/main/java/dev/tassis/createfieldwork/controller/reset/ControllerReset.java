@@ -6,6 +6,7 @@ import dev.tassis.createfieldwork.isolator.binding.ControllerDevice;
 import dev.tassis.createfieldwork.isolator.binding.BindingInteractions;
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.world.item.ItemStack;
+import net.neoforged.neoforge.event.entity.player.PlayerEvent;
 
 import java.util.Objects;
 
@@ -25,8 +26,11 @@ public final class ControllerReset {
     public static boolean complete(ServerPlayer actor, ItemStack result) {
         return complete(actor, result, true);
     }
-    public static boolean completeCrafted(ServerPlayer actor, ItemStack result) {
-        return complete(actor, result, false);
+    /** The result slot still owns grid consumption and synchronization at this point. */
+    public static void onCrafted(PlayerEvent.ItemCraftedEvent event) {
+        if (event.getEntity() instanceof ServerPlayer actor) {
+            complete(actor, event.getCrafting(), false);
+        }
     }
     private static boolean complete(ServerPlayer actor, ItemStack result, boolean synchronize) {
         if (!pending(result)) return true;

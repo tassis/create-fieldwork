@@ -114,9 +114,9 @@ public final class SourcePublications {
             // A reserved position whose owner has not been published cannot be
             // confidently excluded from a craft operation in this dimension.
             if (Sable.HELPER.getContaining(level, position.pos()) == null
-                && SubLevelContainer.getContainer(level).inBounds(position.pos())
                 && crafts.stream().anyMatch(key -> key.dimension().equals(level.dimension()))) {
-                return true;
+                var container = SubLevelContainer.getContainer(level);
+                if (container == null || container.inBounds(position.pos())) return true;
             }
         }
 

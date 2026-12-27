@@ -59,7 +59,14 @@ and crouch-use consumes before `Block.useItemOn`. Bind therefore uses a narrow
 HEAD injection into `onItemUseFirst`, only for smart blocks and crouching controller.
 Native `use` is preserved for crouch-air frequency configuration. A narrow use/
 use-first guard only retries already-pending crafted results; failure prevents
-activation/placement. A ResultSlot hook handles real extraction, never preview.
+activation/placement. The optional integration listens for NeoForge's
+`PlayerEvent.ItemCraftedEvent` on the game bus. Only a server player's
+pending controller result can commit a reset. The pinned result slot fires
+this event after `onCraftedBy` and before consuming ingredients, so vanilla
+retains responsibility for grid consumption and synchronization. A preview
+or a menu close does not commit revocation. Custom menus that bypass this
+event must leave the pending marker intact; the ordinary use guard can
+retry the reset.
 Failed commits keep one unusable pending output and allow vanilla to consume one
 ingredient, including shift-take, rather than throwing after output delivery and
 duplicating an ingredient. Pending state survives lectern forms. No new item
@@ -112,14 +119,44 @@ these durable constraints:
   `setItem`, both remove variants, `removeItemNoUpdate`, `dropAll`, `clearContent`
   and `replaceWith` mutate lists without necessarily calling `setChanged`.
   Therefore `setChanged` alone is not a complete managed-item invalidation hook.
-  Exact inventory mutators plus packet-level selected-slot and hand-swap seams
-  must be covered and tested; do not add a player-wide tick scan.
+  For `setItem`, retain the original slot number across the call: the native
+  loop subtracts compartment sizes and rewrites offhand slot 40 to index 0.
+  Reconcile writes to the selected slot and offhand only. Keep `setChanged`
+  for in-place program edits and the final `replaceWith` notification for the
+  selection change after the slot copy. Empty indexed removals need no work.
+  `handlePickItem` uses `Inventory.pickSlot` to write both the selection and
+  the backing list directly. Reconcile after both writes, before the packet
+  handler sends the new slots. Do not add a player-wide tick scan.
 - `ServerGamePacketListenerImpl#handleSetCarriedItem` writes
   `Inventory.selected` directly at offset77. `handlePlayerAction` swaps hands via
-  two `ServerPlayer#setItemInHand` calls and drops through `ServerPlayer#drop`.
+  two `setItemInHand` calls that reach `Player#setItemSlot`. This writes the
+  inventory lists directly. Both drop paths reach `Inventory#removeItem(II)`
+  through `ServerPlayer#drop` and `Inventory#removeFromSelected`; neither needs
+  an additional packet-return injection.
+- The game-mode event can be cancelled before the change. Reconcile immediately
+  after the mode write in `ServerPlayerGameMode.changeGameModeForPlayer`.
+  This covers both `ServerPlayer.setGameMode` and direct callers. Unchanged
+  modes skip the write. Dimension transfer requires withdrawal before
+  the call and restoration on cancellation or failure, in addition to the
+  successful dimension-change event.
 - `LecternControllerBlockEntity.tick` calls private `stopUsing(Player)` when its
   user disappears, leaves native range, or ceases native lectern use. Strict
   start/stop hooks are required in addition to `setController`.
+- A removed, unloaded or replaced lectern invalidates the captured input,
+  including ordinary WORLD input. Validate the weakly referenced instance
+  against the loaded chunk's existing block entity map. Never create a block
+  entity to validate a controller. A live WORLD lectern with a missing player
+  still follows the native stop and timeout rules.
+- On the first validated controller input from a lectern, attach a single
+  server-side Create behaviour to that instance. `SmartBlockEntity.invalidate`
+  calls `unload` on removal and chunk unload, after capability notifications.
+  Reconcile only if the lectern is marked removed. Retain the behaviour for
+  the life of the instance so a `clearRemoved` followed by another removal
+  still withdraws the signal without requiring another input packet.
+- On assignment failure, restore the previous program and identity together
+  only if either side carries a device ID or pending reset. Plain channel
+  assignment belongs to Create. Once assignment succeeds, refresh failure
+  leaves the new assignment in place.
 - `RedstoneLinkNetworkHandler#onUnloadWorld(LevelAccessor)` clears native level
   state directly rather than calling `removeFromNetwork` per endpoint; it is a
   separate level-index cleanup seam.
