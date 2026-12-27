@@ -2,14 +2,40 @@
 
 ## Status and evidence boundary
 
-Recorded through 2026-12-26. Production main implements the verified-membership
+Recorded through 2026-12-27. Production main implements the verified-membership
 cache as the sole scope authority (R1 removed the eager transaction layer), the
 actual isolator/BE and recipe, Create/Simulated filters, per-receiver scoped
 refresh, two-tier controller routing with event-driven reconciliation,
-fixed-WORLD train conditions, block-driven binding re-indexing, the standalone
-incomplete-allocation guard, the development scribing-table slice and client
+fixed-WORLD train conditions, block-driven binding re-indexing, the development
+scribing-table slice and client
 Ponder teaching below. Client/GUI, multiplayer, real-explosion and complete
 lifecycle acceptance remain incomplete.
+
+### Interrupted allocation — 2026-12-27
+
+Fieldwork leaves allocation cleanup to Sable. This supersedes the historical
+rollback checks below. With the previous coverage rule and the allocation
+wrapper disabled, an interrupted empty plot could reach WORLD when the
+membership scan ran before upstream removal. In a separate server-tick probe,
+Sable removed the failed holding load by the next tick. Immediate retry could
+collide with the occupied plot. Neither cleanup timing nor retry success is a
+Fieldwork guarantee.
+
+The lifecycle fixture injects observer failures during direct allocation and
+holding load. It accelerates the membership clock for 202 steps before fixture
+teardown, covering the 200-step retry while leaving Sable's clock unchanged.
+The driver removes any remaining fixture through Sable before retrying the
+retained load. This isolates membership recovery from upstream rollback.
+With the wrapper disabled and the old coverage rule restored in a separate
+checkout, the new test failed at `direct published at membership tick 1`.
+With the holder check, both paths stayed PENDING, the outside receiver read
+zero, and the reloaded craft recovered its actual marker and PRIVATE scope.
+
+Pinned `clean build` passed (150 JUnit tests, shipping isolation). The
+default 0.1.0 JAR SHA-256 was
+`6cb597bd13864f62788851f59abff1ce0cc05792148c573feede4a5a6fc1b41b`.
+Production-main headless phases passed 318 assertions: lifecycle 49,
+revalidate 20, split 100 and network 149.
 
 ### Bounded owner checks — 2026-12-26
 
@@ -256,8 +282,8 @@ GUI, multiplayer, real explosions or arbitrary upstream data loss.
 specific production exception and verifies the retained barriers. This is a
 diagnosis of an open failure, not a fix. These were fresh headless development
 servers, Minecraft 1.21.1 / Create 6.0.10, with default 200 heatmap steps per
-tick. `git diff v0.3.1 HEAD` at `b688454` changed only `CHANGELOG.md`; the
-production source also compared identical to the exported tag (`02a5156`).
+tick. `git diff v0.3.1 HEAD` at `b288a49` changed only `CHANGELOG.md`; the
+production source also compared identical to the exported tag (`fd4f40b`).
 
 | Source / NeoForge / Sable / bundled Aeronautics | lifecycle | split |
 |---|---:|---:|
@@ -351,7 +377,7 @@ EOF
 grep SPLIT_TRACE "$d/run-fieldwork-acceptance/logs/latest.log"
 ```
 
-### Direct Sable allocation compatibility — 2026-11-22
+### Historical direct Sable allocation compatibility — 2026-11-22 (superseded)
 
 Fieldwork now gives a Sable SubLevel allocated outside the normal assembly/load
 wrappers its own short transaction before the allocation returns to its caller.
