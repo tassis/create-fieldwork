@@ -27,6 +27,7 @@ final class PonderVisualSmoke {
     private static int stage;
     private static int frame;
     private static int screenshots;
+    private static boolean tableChecked;
 
     private PonderVisualSmoke() {}
 
@@ -48,7 +49,12 @@ final class PonderVisualSmoke {
         var mc = Minecraft.getInstance();
         var boards = PonderSmoke.boards();
         if (boardIndex == boards.size()) {
-            if (!ScribingScreenChecks.capture()) return false;
+            if (!tableChecked) tableChecked = ScribingScreenChecks.capture();
+            if (!tableChecked) return false;
+            if (result.get("integrated").getAsBoolean()) {
+                if (!DisassemblyChecks.observe(mc)) return false;
+                result.addProperty("disassemblyVisible", true);
+            }
             result.addProperty("tablePrintOnly", true);
             result.addProperty("screenshots", screenshots + 1);
             return true;

@@ -24,6 +24,15 @@ final class FieldworkIntegrationRuntime implements IsolatorIntegrationBridge.Run
     }
 
     @Override
+    public void smartDataRead(BrassIsolatorBlockEntity blockEntity) {
+        if (blockEntity.getLevel() instanceof ServerLevel level) {
+            var state = FieldworkStateAccess.get(level.getServer());
+            state.membership().markerChanged(level, blockEntity.getBlockPos(), true);
+            state.bindings().track(blockEntity);
+        }
+    }
+
+    @Override
     public void smartRemoved(BrassIsolatorBlockEntity blockEntity) {
         if (blockEntity.getLevel() instanceof ServerLevel level && !level.getServer().isStopped()) {
             FieldworkStateAccess.get(level.getServer()).bindings().untrack(blockEntity);

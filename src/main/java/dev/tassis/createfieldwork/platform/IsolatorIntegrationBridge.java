@@ -12,6 +12,7 @@ public final class IsolatorIntegrationBridge {
     public interface Runtime {
         void markerChanged(ServerLevel level, BlockPos pos, boolean present);
         void smartLoaded(BrassIsolatorBlockEntity blockEntity);
+        void smartDataRead(BrassIsolatorBlockEntity blockEntity);
         void smartRemoved(BrassIsolatorBlockEntity blockEntity);
         CraftKey currentCraft(BrassIsolatorBlockEntity blockEntity);
     }
@@ -19,6 +20,7 @@ public final class IsolatorIntegrationBridge {
     private static final Runtime INERT = new Runtime() {
         @Override public void markerChanged(ServerLevel level, BlockPos pos, boolean present) {}
         @Override public void smartLoaded(BrassIsolatorBlockEntity blockEntity) {}
+        @Override public void smartDataRead(BrassIsolatorBlockEntity blockEntity) {}
         @Override public void smartRemoved(BrassIsolatorBlockEntity blockEntity) {}
         @Override public CraftKey currentCraft(BrassIsolatorBlockEntity blockEntity) { return null; }
     };
@@ -36,6 +38,7 @@ public final class IsolatorIntegrationBridge {
     }
 
     public static void smartLoaded(BrassIsolatorBlockEntity blockEntity) { runtime.smartLoaded(blockEntity); }
+    public static void smartDataRead(BrassIsolatorBlockEntity blockEntity) { runtime.smartDataRead(blockEntity); }
     public static void smartRemoved(BrassIsolatorBlockEntity blockEntity) { runtime.smartRemoved(blockEntity); }
     public static CraftKey currentCraft(BrassIsolatorBlockEntity blockEntity) { return runtime.currentCraft(blockEntity); }
 }

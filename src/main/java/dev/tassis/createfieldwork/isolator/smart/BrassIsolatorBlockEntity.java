@@ -61,7 +61,9 @@ public final class BrassIsolatorBlockEntity extends BlockEntity {
     @Override protected void loadAdditional(CompoundTag tag, HolderLookup.Provider registries) {
         super.loadAdditional(tag, registries);
         loadGrants(tag);
-        if (level instanceof ServerLevel) IsolatorIntegrationBridge.smartLoaded(this);
+        // Sable can restore NBT while the destination block is still being moved.
+        // Writing ACTIVE here can leave the client with air. onLoad owns that write.
+        if (level instanceof ServerLevel) IsolatorIntegrationBridge.smartDataRead(this);
     }
     private void loadGrants(CompoundTag tag) {
         grants.clear(); instance = null;
