@@ -169,9 +169,15 @@ All seams are public; there are no Sable lifecycle mixins.
 
 The post-tick loop (`postTick()`) drains a scan queue and a revalidate queue
 under a per-tick budget (`SCAN_BUDGET_PER_TICK=16`), applies the materialization
-guard and coverage gate, and runs a periodic reconcile sweep
-(`RECONCILE_INTERVAL=100`) for entries whose UUID left the container without an
-observer remove (`ORPHAN_AFTER_TICKS=2` drops them). Coverage-unconfirmable scans
+guard and coverage gate. Normal observer removal immediately drops the entry.
+For missed removal notifications, each entry becomes eligible for an owner
+lookup after 6,000 membership ticks (five minutes at 20 TPS). The insertion-ordered
+map doubles as a queue: check up to 16 due entries per tick and move checked
+entries to the tail. Reads do not change the order. A backlog can delay a check.
+This budget is separate from block scans and the 200-tick WORLD revalidation.
+A missing owner invalidates the claim and queues confirmation; continued absence
+for at least two ticks allows eviction. Scope queries still check live ownership
+before trusting cached membership. Coverage-unconfirmable scans
 back off to `COVERAGE_RETRY_INTERVAL=200` instead of re-enqueueing every tick.
 
 When revalidation work is pending, four of the 16 slots are reserved for it.

@@ -95,7 +95,10 @@ public final class AcceptanceSuite {
                 new ControllerAcceptance(server.overworld(), this::check).run();
                 new DualMarkerAcceptance(server.overworld(), this::check).run();
             }
-            if (phase.equals("lifecycle")) new LifecycleAcceptance(server.overworld(), this::check).run();
+            if (phase.equals("lifecycle")) {
+                PresenceCheckAcceptance.run(server.overworld(), this::check);
+                new LifecycleAcceptance(server.overworld(), this::check).run();
+            }
             if (radio != null) {
                 if (ticks == 20 && split != null) split.run();
                 if (ticks < 60) {

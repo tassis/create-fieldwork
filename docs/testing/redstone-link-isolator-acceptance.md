@@ -11,6 +11,26 @@ incomplete-allocation guard, the development scribing-table slice and client
 Ponder teaching below. Client/GUI, multiplayer, real-explosion and complete
 lifecycle acceptance remain incomplete.
 
+### Bounded owner checks — 2026-12-26
+
+The [membership backstop](../design/verified-membership.md) now checks up to
+16 due owners per tick. The lifecycle driver temporarily detached only the
+membership observer during removal of 33 real Sable allocations, then restored
+it. This simulates missed notifications; no upstream notification loss was
+observed in normal play. The driver advanced the membership clock directly.
+Scope resolution denied a missing owner before eviction. All 33 entries
+remained cached at tick 5,999; the next three ticks detected 16, 16 and 1
+missing owners. Reusing the last UUID required fresh verification. The live
+replacement survived the next round and was evicted after a second simulated
+miss. Normal notified removal was immediate.
+
+Docker `build` passed (150 JUnit tests and shipping isolation). The pinned
+production-main runs passed 500 assertions: lifecycle 45, revalidate 20,
+transitions 52, retry 17, network 149, binding 174, seed 21 and reload 22.
+The local 0.1.0 JAR SHA-256 was
+`a27e71553db7d82220f1531f54c5299fbc755aee40c1b99eb9b6c2913f18bda5`.
+The counts measure scheduling and behavior. No MSPT benchmark was run.
+
 ### Natural server tick checks — 2026-12-26
 
 These checks exercise production main on Minecraft 1.21.1, NeoForge 21.1.257,

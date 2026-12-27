@@ -20,7 +20,6 @@ import net.minecraft.world.level.Level;
 import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
-import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
@@ -50,12 +49,19 @@ public final class VerifiedMembership {
     /** AC5: slots of the per-tick budget reserved for due revalidations while the scan queue is busy. */
     static final int REVALIDATE_BUDGET_RESERVE = 4;
     static final int ORPHAN_AFTER_TICKS = 2;    // handle gone without observer remove
-    static final int RECONCILE_INTERVAL = 100;  // backstop sweep for silent ghosts
+    static final int RECONCILE_INTERVAL = 6_000;
+    static final int RECONCILE_BUDGET_PER_TICK = 16;
     static final int COVERAGE_RETRY_INTERVAL = 200; // S1(b): unconfirmable coverage must not spin
     static final int REFRESH_RETRY_INTERVAL = 10;   // AC2: pacing for a failed drain retry
     static final int REFRESH_RETRY_MAX_INTERVAL = 100; // AC2: retry pacing cap under persistent failure
 
     private static final class Entry {
+        int lastPresenceCheck;
+
+        Entry(int tick) {
+            lastPresenceCheck = tick;
+        }
+
         State state = State.UNVERIFIED;
         Set<BlockPos> positions = Set.of();
         int materializedAt = -1;
@@ -69,7 +75,7 @@ public final class VerifiedMembership {
 
     private final FieldworkServerState state;
     /** AC4: entries are keyed by the full {@link CraftKey} (dimension + UUID), so a same-UUID craft in another dimension can never reuse this entry. */
-    private final Map<CraftKey, Entry> entries = new LinkedHashMap<>();
+    private final LinkedHashMap<CraftKey, Entry> entries = new LinkedHashMap<>();
     private final LinkedHashSet<CraftKey> scanQueue = new LinkedHashSet<>();
     private final LinkedHashSet<CraftKey> revalidateQueue = new LinkedHashSet<>();
     private final TreeMap<Integer, LinkedHashSet<CraftKey>> coverageRetries = new TreeMap<>();
@@ -104,7 +110,7 @@ public final class VerifiedMembership {
                 @Override public void onSubLevelAdded(SubLevel added) {
                     if (!(added instanceof ServerSubLevel)) return;
                     var key = new CraftKey(added.getLevel().dimension(), added.getUniqueId());
-                    var entry = entries.computeIfAbsent(key, id -> new Entry());
+                    var entry = entries.computeIfAbsent(key, id -> new Entry(tick));
                     entry.materializedAt = tick;
                     invalidate(key, entry);
                 }
@@ -149,7 +155,7 @@ public final class VerifiedMembership {
         if (level == null) return null;
         var container = containerOf(level);
         if (container == null || !(container.getSubLevel(key.id()) instanceof ServerSubLevel)) return null;
-        var entry = new Entry();
+        var entry = new Entry(tick);
         entry.materializedAt = tick;
         entries.put(key, entry);
         scanQueue.add(key);
@@ -184,7 +190,7 @@ public final class VerifiedMembership {
     public void postTick() {
         if (!begun) return;
         tick++;
-        if (tick % RECONCILE_INTERVAL == 0) reconcile();
+        reconcile();
         while (!coverageRetries.isEmpty() && coverageRetries.firstKey() <= tick) {
             for (var key : coverageRetries.pollFirstEntry().getValue()) scanQueue.add(key);
         }
@@ -199,7 +205,7 @@ public final class VerifiedMembership {
             scanQueue.remove(key);
             var entry = entries.get(key);
             if (entry == null) continue;
-            var craft = resolve(key, entry);
+            var craft = resolve(key);
             if (craft == null) { if (!orphan(key, entry)) scanQueue.add(key); continue; }
             scan(key, entry, craft);
         }
@@ -208,7 +214,7 @@ public final class VerifiedMembership {
             revalidateQueue.remove(key);
             var entry = entries.get(key);
             if (entry == null || entry.state != State.WORLD) continue;
-            var craft = resolve(key, entry);
+            var craft = resolve(key);
             if (craft == null) { if (!orphan(key, entry)) scanQueue.add(key); continue; }
             scan(key, entry, craft);
             if (entry.revalidateEnqueuedAt >= 0) {
@@ -286,18 +292,20 @@ public final class VerifiedMembership {
         for (var pos : entry.positions) state.visuals().update(level, pos);
     }
 
-    /** Backstop sweep for entries whose UUID left the container without an observer remove. */
+    /** Insertion order doubles as the due queue. Reads never reorder or postpone a check. */
     private void reconcile() {
-        for (var key : List.copyOf(entries.keySet())) {
+        for (int i = 0; i < RECONCILE_BUDGET_PER_TICK && !entries.isEmpty(); i++) {
+            var key = entries.sequencedKeySet().getFirst();
             var entry = entries.get(key);
-            if (entry == null) continue;
-            if (resolve(key, entry) != null) continue;
-            if (entry.absentSince < 0 || !orphan(key, entry)) scanQueue.add(key);
+            if (tick - entry.lastPresenceCheck < RECONCILE_INTERVAL) return;
+            entry.lastPresenceCheck = tick;
+            entries.putLast(key, entry);
+            if (resolve(key) == null && !orphan(key, entry)) scanQueue.add(key);
         }
     }
 
     /** Container-authoritative handle resolution; O(1) lookup, fail-closed. */
-    private ServerSubLevel resolve(CraftKey key, Entry entry) {
+    private ServerSubLevel resolve(CraftKey key) {
         var level = state.server().getLevel(key.dimension());
         if (level == null) return null;
         var container = containerOf(level);
